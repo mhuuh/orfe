@@ -301,7 +301,7 @@ test("a prompt's Abilities row sets what its chats follow", async ({ page, api }
 
 test('a no-tools model shows the notice and still replies', async ({ page, api }) => {
   await signIn(page)
-  const notice = page.getByText("This model can't use notes.")
+  const notice = page.getByText("This model can't use tools.")
   await expect(page.getByRole('button', { name: /^Model:/ })).toBeVisible()
   await expect(notice).toHaveCount(0)
 
@@ -343,7 +343,7 @@ test('a plain chat on a no-tools model shows no notice', async ({ page }) => {
   await page.getByRole('button', { name: /^Model:/ }).click()
   await page.getByRole('button', { name: new RegExp(MODEL_B_NAME) }).click()
   await expect(page.getByRole('button', { name: `Model: ${MODEL_B_NAME}. Change` })).toBeVisible()
-  await expect(page.getByText("This model can't use notes.")).toHaveCount(0)
+  await expect(page.getByText("This model can't use tools.")).toHaveCount(0)
 })
 
 test('after untrusted content a write waits for a visible OK', async ({ page, api }) => {

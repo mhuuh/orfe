@@ -6,7 +6,7 @@ import { generate, sendUserMessage } from '../send'
 import { db, newId, storage } from '../storage'
 import type { ContentPart, Message, ToolPart, Version } from '../types'
 import { withActive, withNewVersion, editedVersion } from '../versions'
-import { historyAbility, MAX_SEARCHES_PER_TURN } from './history'
+import { historyAbility, MAX_READS_PER_TURN, MAX_SEARCHES_PER_TURN } from './history'
 import { notesAbility } from './notes'
 import { activeAbilities, describeStep, enabledAbilities, readsOnly, toolsFor, writesNotes, type AbilityCtx } from './registry'
 
@@ -36,6 +36,7 @@ const ctx = async (startId: string | null, over: Partial<AbilityCtx> = {}): Prom
   wholeCopy: () => false,
   history: await storage.listMessages(chat),
   startId,
+  later: [],
   callsMade: () => 0,
   ...over,
 })
@@ -144,6 +145,68 @@ describe('history_search', () => {
     expect(hits(await search({ query: 'harbour' }, start.id))).toEqual([old.id])
   })
 
+  it('reads no more rows than it wants, with the window full of hits', async () => {
+    const old = await say('the harbour at dawn')
+    await say('a line between')
+    const inWindow = await Promise.all(Array.from({ length: 300 }, () => say('harbour harbour harbour')))
+    const start = [...inWindow].sort((a, b) => a.order - b.order)[0]
+    const read = vi.spyOn(db.table('searchDocs'), 'bulkGet')
+    expect(hits(await search({ query: 'harbour' }, start.id))).toEqual([old.id])
+    expect(read).toHaveBeenCalledOnce()
+    // Five hits, and one to know if there are more.
+    expect(read.mock.calls[0][0].length).toBeLessThanOrEqual(6)
+    read.mockRestore()
+  })
+
+  it('asks for the smaller of the two lists of ids', async () => {
+    const old = await say('the harbour at dawn')
+    await say('a line between')
+    const late = await say('the last line of the window')
+    const spy = vi.spyOn(searchIndex, 'search')
+    await search({ query: 'harbour' }, late.id)
+    expect(spy.mock.calls[0][3]).toMatchObject({ exclude: [late.id] })
+    await search({ query: 'harbour' }, late.id, { later: ['x1', 'x2', 'x3'] })
+    expect(spy.mock.calls[1][3]).toMatchObject({ only: [old.id, expect.any(String)] })
+    spy.mockRestore()
+  })
+
+  it('a word over the row cap says so, and does not say it found nothing', async () => {
+    await say('Mira sailed')
+    const start = await say('window')
+    const spy = vi.spyOn(searchIndex, 'search').mockImplementation(async (_c, _q, _l, options) => {
+      options?.onCapped?.(['mira'])
+      return []
+    })
+    const out = await search({ query: 'Mira harbour' }, start.id)
+    spy.mockRestore()
+    expect(out).not.toMatch(/Found 0/)
+    expect(out).toMatch(/"mira" is very common/)
+    expect(out).toMatch(/rarer word/)
+  })
+
+  it('a word at the cap with hits reads as usual', async () => {
+    const hit = await say('Mira sailed')
+    const start = await say('window')
+    const real = searchIndex.search.bind(searchIndex)
+    const spy = vi.spyOn(searchIndex, 'search').mockImplementation(async (c, q, l, options) => {
+      options?.onCapped?.(['mira'])
+      return real(c, q, l, options)
+    })
+    const out = await search({ query: 'Mira' }, start.id)
+    spy.mockRestore()
+    expect(hits(out)).toEqual([hit.id])
+    expect(out).not.toMatch(/very common/)
+  })
+
+  it('says when the index is still being built', async () => {
+    await say('plain')
+    const start = await say('window')
+    const note = 'The search index is still being built, so older messages can be missing.'
+    expect(await search({ query: 'zanzibar' }, start.id)).toContain(note)
+    while (!(await searchIndex.backfill(1000)));
+    expect(await search({ query: 'zanzibar' }, start.id)).not.toContain(note)
+  })
+
   it('says so when the whole chat is in the window', async () => {
     await say('the harbour at dawn')
     const out = await search({ query: 'harbour' }, null)
@@ -247,6 +310,14 @@ describe('history_search', () => {
     expect(out).toMatch(/> #\S+ order \d+ user: …[^\n]*the rare zanzibar here[^\n]*…$/m)
     expect(out).toMatch(/history_read/)
     expect(out).toMatch(/There are more/)
+  })
+
+  it('stays under the cap with the index note on', async () => {
+    for (let i = 0; i < 12; i++) await say(`${'filler '.repeat(800)} zanzibar ${'more '.repeat(800)}`)
+    const start = await say('window')
+    const out = await search({ query: 'zanzibar' }, start.id)
+    expect(out).toMatch(/still being built/)
+    expect(out.length).toBeLessThanOrEqual(CAP)
   })
 
   it('cuts no emoji in two', async () => {
@@ -385,9 +456,73 @@ describe('digest', () => {
     const out = await search({ query: 'zanzibar', digest: 'What?' }, start.id)
     const prompt = bodyOf(f, 0).messages[1].content
     expect(prompt.length).toBeGreaterThan(CAP)
-    expect(prompt.length).toBeLessThanOrEqual(16_000)
+    expect(prompt.slice(prompt.indexOf('\n> ')).length).toBeLessThanOrEqual(13_000)
     expect(out.length).toBeLessThanOrEqual(CAP)
     expect(hits(out).length).toBeGreaterThan(5)
+  })
+
+  /** `count` messages that hold one word, and the window after them. */
+  async function many(count: number): Promise<{ all: Message[]; start: Message }> {
+    const all: Message[] = []
+    for (let i = 0; i < count; i++) all.push(await say(`Mira step ${i}`))
+    return { all, start: await say('window') }
+  }
+  const ordersOf = (out: string): number[] => [...out.matchAll(/^> #\S+ order (\d+) /gm)].map((m) => Number(m[1]))
+
+  it('a wide look reads across the chat, not only its end', async () => {
+    const { start } = await many(60)
+    const f = stubSmall()
+    const out = await search({ query: 'Mira', digest: 'What happened?' }, start.id)
+    const orders = ordersOf(out)
+    expect(orders).toHaveLength(12)
+    // Ties go to the newest, so 40 hits reach back to order 21.
+    expect(orders[0]).toBe(21)
+    expect(orders.at(-1)).toBe(60)
+    expect(orders.filter((o) => o < 49).length).toBeGreaterThanOrEqual(8)
+    for (let i = 1; i < orders.length; i++) expect(orders[i] - orders[i - 1]).toBeLessThanOrEqual(5)
+    expect(bodyOf(f, 0).messages[1].content).toContain('Mira step 20')
+  })
+
+  it('says how much it read of how much it found', async () => {
+    const { start } = await many(60)
+    const f = stubSmall()
+    const out = await search({ query: 'Mira', digest: 'What happened?' }, start.id)
+    expect(out).toMatch(/^Found more than 40 messages for "Mira"\. Read 12 of more than 40 hits/)
+    expect(bodyOf(f, 0).messages[1].content).toMatch(/12 of more than 40 hits/)
+    expect(bodyOf(f, 0).messages[0].content).toMatch(/a part of the chat/)
+  })
+
+  it('gives true numbers when all the hits fit in what it fetched', async () => {
+    const { start } = await many(23)
+    const f = stubSmall()
+    const out = await search({ query: 'Mira', digest: 'What happened?' }, start.id)
+    expect(out).toMatch(/^Found 23 messages for "Mira"\. Read 12 of 23 hits/)
+    expect(ordersOf(out)[0]).toBe(1)
+    expect(ordersOf(out).at(-1)).toBe(23)
+    expect(bodyOf(f, 0).messages[1].content).toMatch(/12 of 23 hits/)
+  })
+
+  it('reads all the hits when they fit, and says nothing of a part', async () => {
+    const { start } = await many(5)
+    stubSmall()
+    const out = await search({ query: 'Mira', digest: 'What happened?' }, start.id)
+    expect(out).toMatch(/^Found 5 messages for "Mira"\. A small model read them/)
+    expect(ordersOf(out)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('a failed wide look gives the plain hits by rank', async () => {
+    const { start } = await many(60)
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { message: 'Down' } }, 500)))
+    const out = await search({ query: 'Mira', digest: 'What happened?' }, start.id)
+    expect(ordersOf(out)).toEqual([56, 57, 58, 59, 60])
+    expect(out).toMatch(/There are more/)
+  })
+
+  it('sends a limit on the reply', async () => {
+    const { start } = await add()
+    const f = stubSmall()
+    await search({ query: 'Mira', digest: 'What?' }, start.id)
+    expect((bodyOf(f, 0) as unknown as { max_tokens: number }).max_tokens).toBe(1500)
   })
 
   it('only what the search returned goes to the small model', async () => {
@@ -500,6 +635,16 @@ describe('history_read', () => {
     expect(await read({ ids: [m.id], page: 9 }, start.id)).toMatch(/^Error: There are 3 pages/)
   })
 
+  it('the ninth read in a reply is refused with a next step', async () => {
+    const m = await say('one')
+    const start = await say('window')
+    expect(MAX_READS_PER_TURN).toBe(8)
+    expect(hits(await read({ ids: [m.id] }, start.id, { callsMade: (name) => (name === 'history_search' ? 9 : 7) }))).toEqual([m.id])
+    const out = await read({ ids: [m.id] }, start.id, { callsMade: (name) => (name === 'history_read' ? 8 : 0) })
+    expect(out).toMatch(/^Error: /)
+    expect(out).toMatch(/[Aa]nswer now/)
+  })
+
   it('takes an id with the # it was shown with', async () => {
     const m = await say('one')
     const start = await say('window')
@@ -547,6 +692,16 @@ describe('in a real send', () => {
     const done = await steps()
     expect(done.map((p) => p.status)).toEqual(['done', 'done', 'done', 'done', 'error', 'error'])
     expect(done[4].result).toMatch(/^Error: /)
+  })
+
+  it('reads count apart from searches, also in one round', async () => {
+    const { old } = await windowed()
+    const reads = Array.from({ length: 9 }, (_, i) => ({ id: `r${i}`, name: 'history_read', args: { ids: [old.id] } }))
+    const searches = Array.from({ length: 4 }, (_, i) => ({ id: `s${i}`, name: 'history_search', args: { query: 'Mira' } }))
+    stubTurns(() => toolTurn([...searches, ...reads]), () => textTurn('ok'))
+    await sendUserMessage(chat, 'what about Mira', { reply: true, model: T })
+    const done = await steps()
+    expect(done.map((p) => p.status)).toEqual([...Array(12).fill('done'), 'error'])
   })
 
   it('a search with no query does not use up a search', async () => {
@@ -682,7 +837,7 @@ describe('the ability', () => {
     const [search, read] = historyAbility.tools
     expect(search.description).toMatch(/old messages/i)
     expect(search.description).toMatch(/does not find saved notes/)
-    expect(search.description).toMatch(/kissa.*kissan.*kissoille/)
+    expect(search.description).toMatch(/katu kadun kadulla/)
     expect(search.description).toMatch(/rare word first/)
     expect(search.description).toMatch(/first eight words/)
     expect(MAX_QUERY_WORDS).toBe(8)
@@ -696,6 +851,7 @@ describe('the ability', () => {
     const text = historyAbility.instructions!
     expect(text).toContain('history_search')
     expect(text).toMatch(/Saved notes and old messages are two places/)
+    expect(text).toMatch(/katu kadun kadulla/)
     expect(text).not.toMatch(/\d/)
   })
 
@@ -727,6 +883,9 @@ describe('step words', () => {
     })
     expect(describeStep({ ...found, result: 'Found 1 message.' }).done).toBe('found 1 old message')
     expect(describeStep({ ...found, result: 'Found 0 messages.' }).done).toBe('found no old messages')
+    const wide = describeStep({ ...found, result: 'Found more than 40 messages for "river".' })
+    expect(wide.done).toBe('found over 40 old messages')
+    expect(wide.past).toContain('found over 40')
   })
 
   it('a read says how much it read', () => {
@@ -755,6 +914,12 @@ describe('step words', () => {
     expect(pointer).not.toContain('n1')
     expect(pointer).toContain('history_search reopens it')
     expect(pointerFor(step('history_read', { ids: ['a1'] }, { result: 'Read 1 message.\n\n> #a1 order 2 user:\nriver' }))).toContain('a1')
+  })
+
+  it('a later page of a read still names its ids', () => {
+    const result = 'Read 1 message. Page 2 of 3.\n\nthe middle of a long message'
+    expect(pointerFor(step('history_read', { ids: ['a1', 'a2'] }, { result }))).toContain('a1, a2')
+    expect(pointerFor(step('history_read', { fromOrder: 3, toOrder: 5 }, { result: 'Read 3 old.' }))).not.toContain('undefined')
   })
 
   it('a pointer stays one short line', () => {

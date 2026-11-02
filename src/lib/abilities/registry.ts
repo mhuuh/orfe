@@ -25,6 +25,8 @@ export interface AbilityCtx {
   history: Message[]
   /** Where the sent window starts. `windowOf(history, startId)` is what the request holds. */
   startId: string | null
+  /** Ids of the messages after a reroll's or a Continue's cut. They are stored, but not in `history`. */
+  later: string[]
   /** Finished calls of this tool in this run. */
   callsMade(name: string): number
 }

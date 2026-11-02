@@ -4,7 +4,7 @@ import type { ContentPart, Message } from '../types'
 import { editedVersion, withActive, withNewVersion } from '../versions'
 import { hashText } from '../hash'
 import { wordTokens } from './tokens'
-import { createSearchIndex, MAX_KEYS_PER_SEARCH, MAX_QUERY_WORDS, MAX_ROWS_PER_TOKEN, MS_PER_TERM, placeRow, searchIndex } from './termIndex'
+import { createSearchIndex, MAX_KEYS_PER_SEARCH, MAX_QUERY_WORDS, MAX_ROWS_PER_TOKEN, MS_PER_TERM, placeRow, searchIndex, type SearchOptions } from './termIndex'
 
 let chat: string
 
@@ -145,6 +145,63 @@ describe('search', () => {
     expect(ids).toContain('m0')
     expect(ids).toContain(`m${MAX_ROWS_PER_TOKEN - 1}`)
     expect(ids).not.toContain(`m${MAX_ROWS_PER_TOKEN}`)
+  })
+
+  describe('naming the ids that count', () => {
+    /** Rows that hold one word, row 0 the newest. */
+    const rows = (count: number) => db.searchDocs.bulkPut(Array.from({ length: count }, (_, i) => row(i, `m${i}`, 'kissa')))
+    const ids = async (limit: number, options: SearchOptions) => (await searchIndex.search(chat, 'kissa', limit, options)).map((h) => h.messageId)
+
+    it('exclude drops its rows before the limit, and reads no more rows than the limit', async () => {
+      await rows(20)
+      const read = vi.spyOn(db.table('searchDocs'), 'bulkGet')
+      const out = await ids(2, { exclude: Array.from({ length: 10 }, (_, i) => `m${i}`) })
+      expect(out).toEqual(['m10', 'm11'])
+      expect(read.mock.calls.map(([keys]) => keys.length)).toEqual([2])
+    })
+
+    it('only keeps its rows before the limit, and reads no more rows than the limit', async () => {
+      await rows(20)
+      const read = vi.spyOn(db.table('searchDocs'), 'bulkGet')
+      expect(await ids(2, { only: ['m15', 'm16', 'm17'] })).toEqual(['m15', 'm16'])
+      expect(read.mock.calls.map(([keys]) => keys.length)).toEqual([2])
+    })
+
+    it('with few rows it reads them and skips the read of the ids', async () => {
+      await rows(3)
+      const keys = vi.spyOn(db.table('searchDocs'), 'where')
+      expect(await ids(5, { exclude: ['m0'] })).toEqual(['m1', 'm2'])
+      expect(await ids(5, { only: ['m2'] })).toEqual(['m2'])
+      expect(keys.mock.calls.map(([index]) => index)).not.toContain('messageId')
+    })
+
+    it('an empty only list keeps nothing, and an empty exclude list drops nothing', async () => {
+      await rows(3)
+      expect(await ids(2, { only: [] })).toEqual([])
+      expect(await ids(5, { only: [] })).toEqual([])
+      expect(await ids(2, { exclude: [] })).toEqual(['m0', 'm1'])
+    })
+
+    it('an id with no row changes nothing', async () => {
+      await rows(4)
+      expect(await ids(2, { exclude: ['nope'] })).toEqual(['m0', 'm1'])
+    })
+  })
+
+  describe('words at the cap', () => {
+    it('names a word that reached the row cap', async () => {
+      await db.searchDocs.bulkPut([...Array.from({ length: MAX_ROWS_PER_TOKEN }, (_, i) => row(i, `m${i}`, 'kissa')), row(1_000_000, 'rare', 'koira')])
+      const onCapped = vi.fn()
+      await searchIndex.search(chat, 'Kissa koira', 5, { onCapped })
+      expect(onCapped).toHaveBeenCalledExactlyOnceWith(['kissa'])
+    })
+
+    it('stays quiet under the cap', async () => {
+      await db.searchDocs.bulkPut(Array.from({ length: 50 }, (_, i) => row(i, `m${i}`, 'kissa')))
+      const onCapped = vi.fn()
+      await searchIndex.search(chat, 'kissa', 5, { onCapped })
+      expect(onCapped).not.toHaveBeenCalled()
+    })
   })
 
   describe('keys per search', () => {
@@ -463,6 +520,25 @@ describe('backfill', () => {
     await db.cache.put(placeRow(ids[2]))
     await pass()
     expect((await found('kissa')).length).toBe(3)
+  })
+
+  describe('building', () => {
+    it('is true until a first pass ends, and while a pass is under way', async () => {
+      await text('a message')
+      expect(await searchIndex.building()).toBe(true)
+      await pass()
+      expect(await searchIndex.building()).toBe(false)
+      await db.cache.put(placeRow('m'))
+      expect(await searchIndex.building()).toBe(true)
+    })
+
+    it('stays false for a finished pass that is only old', async () => {
+      await pass()
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 30 * 86_400_000 })
+      expect(await searchIndex.passDue()).toBe(true)
+      expect(await searchIndex.building()).toBe(false)
+      vi.useRealTimers()
+    })
   })
 
   describe('passDue', () => {

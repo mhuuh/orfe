@@ -1,6 +1,7 @@
-import { badPathText, echo, hasStripMarker, normalisePath, PLACEHOLDER, safeCut, shelfOf, shownPath } from '../notes/rules'
+import { badPathText, echo, hasStripMarker, normalisePath, PLACEHOLDER, shelfOf, shownPath } from '../notes/rules'
 import { notes, type Result, type Span } from '../notes/store'
 import type { Note, ToolPart } from '../types'
+import { asArgs, flag, list, num, paginate, raw, word, type Args } from './args'
 import { outcome } from './outcome'
 import type { Ability, AbilityCtx, StepWords } from './registry'
 
@@ -13,8 +14,6 @@ const SHOWN_CHARS = 300
 const NO_NOTE = 'No note'
 /** What a model may copy along with a path from an index line: ` — description` or ` (12 notes)`. */
 const LINE_TAIL = /\s+([—–-]\s.*|\(\d+ notes?\)|\(and \d+ more[^)]*\))$/s
-
-type Args = Record<string, unknown>
 
 const PATH_PARAM = { type: 'string', description: 'Starts with shared/ or chat/. Like chat/mira/voice.' }
 const VERSION_PARAM = { type: 'integer', description: 'The version you got from notes_read.' }
@@ -112,24 +111,6 @@ const TOOLS: Ability['tools'] = [
  * Null does count as left out: strict-mode models fill every optional field with it.
  */
 const notText = (v: unknown): boolean => v !== undefined && v !== null && typeof v !== 'string'
-export const asArgs = (a: unknown): Args => (typeof a === 'object' && a !== null && !Array.isArray(a) ? (a as Args) : {})
-
-/** A non-blank string. Text that may be empty, like a body, is read with `raw`. */
-export const word = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined)
-const raw = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
-
-// Weak models send "3" for 3, "true" for true, and "a, b" for a list.
-export const num = (v: unknown): number | undefined => {
-  if (typeof v === 'number') return v
-  return typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : undefined
-}
-const flag = (v: unknown): true | undefined => (v === true || v === 'true' ? true : undefined)
-/** Nothing usable counts as left out, so a model can't wipe a note's tags. Clearing them is Mikael's. */
-export const list = (v: unknown): string[] | undefined => {
-  const items: unknown[] = typeof v === 'string' ? v.split(',') : Array.isArray(v) ? v : []
-  const tags = items.flatMap((t) => (typeof t === 'string' && t.trim() !== '' ? [t.trim()] : []))
-  return tags.length > 0 ? tags : undefined
-}
 
 const report = (r: Result, ok: (n: Note, span?: Span) => string): string => ('ok' in r ? ok(r.ok, r.span) : r.refused)
 
@@ -153,28 +134,9 @@ function changedLines(body: string, span: Span, appended: boolean): string {
   return `${start > 0 ? '…' : ''}${part}${start + SHOWN_CHARS < view.length ? '…' : ''}`
 }
 
-/** Splits at line ends. A line longer than a page is cut, so every page fits and each is reachable. */
-export function paginate(lines: string[], chars = PAGE_CHARS): string[] {
-  const pages: string[] = []
-  let page = ''
-  for (const line of lines) {
-    let rest = line
-    do {
-      const piece = safeCut(rest, chars)
-      rest = rest.slice(piece.length)
-      if (page !== '' && page.length + 1 + piece.length > chars) {
-        pages.push(page)
-        page = ''
-      }
-      page = page === '' ? piece : `${page}\n${piece}`
-    } while (rest !== '')
-  }
-  return [...pages, page]
-}
-
 /** One page with the header lines above it, or a refusal for a page past the end. `path`: what was read. */
 function paged(header: string[], lines: string[], page: number, path: string): string {
-  const pages = paginate(lines)
+  const pages = paginate(lines, PAGE_CHARS)
   const call = (n: number): string => `call notes_read with ${path === '' ? '' : `path ${path} and `}page ${n}`
   if (page > pages.length) {
     const count = pages.length === 1 ? 'is 1 page' : `are ${pages.length} pages`

@@ -31,6 +31,8 @@ export interface ChatRequest {
   tools?: ToolDef[]
   /** Sent only together with `tools`. */
   toolChoice?: 'auto'
+  /** The longest reply, thinking included. Sent as `max_tokens`. */
+  maxTokens?: number
 }
 
 export type StreamEvent =
@@ -249,6 +251,7 @@ export async function* streamChat(req: ChatRequest, key: string, signal: AbortSi
   if (req.reasoning !== undefined) body.reasoning = req.reasoning
   if (req.provider !== undefined) body.provider = req.provider
   if (req.cacheControl !== undefined) body.cache_control = req.cacheControl
+  if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens
   if (req.tools && req.tools.length > 0) {
     body.tools = req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
     body.tool_choice = req.toolChoice ?? 'auto'

@@ -335,7 +335,7 @@ export function Composer({ conversationId: id }: { conversationId: string }) {
         />
         {loses && notice === model.id && (
           <div className={css.notice} role="status">
-            This model can't use notes.
+            This model can't use tools.
           </div>
         )}
         <div className={css.tools}>

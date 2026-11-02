@@ -586,7 +586,8 @@ async function startReply(
   // A reroll plans and sends only what comes before its target, so the window can never
   // point past the cut (buildOutgoing would then fall back to the whole transcript).
   const isReroll = target.kind === 'reroll'
-  const messages = sendable(await storage.listMessages(conversationId), isReroll ? target.messageId : undefined)
+  const stored = await storage.listMessages(conversationId)
+  const messages = sendable(stored, isReroll ? target.messageId : undefined)
   const frozen = await systemFor(conversation, model)
   const { prompt } = frozen
   let system = frozen.system
@@ -721,6 +722,7 @@ async function startReply(
       version,
       history,
       startId: plan.startId,
+      later: stored.slice(history.length).map((m) => m.id),
       base,
       continues,
       textReply,
@@ -805,6 +807,8 @@ interface RunArgs {
   history: Message[]
   /** Where the sent window starts. */
   startId: string | null
+  /** Ids of the stored messages past the cut: `history` is the start of the chat. */
+  later: string[]
   /** History before the reply. Frozen for the whole reply, so each round extends the one before it. */
   base: OutMessage[]
   continues: boolean
@@ -1121,6 +1125,7 @@ async function run(a: RunArgs): Promise<void> {
       wholeCopy,
       history: a.history,
       startId: a.startId,
+      later: a.later,
       callsMade,
     }
     const result = await runTool(part.name, raw, ctx, a.enabled)

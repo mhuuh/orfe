@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { completeOnce } from './smallModel'
 
-const req = { model: 's/small', system: 'Be brief.', prompt: 'Say hi.', key: 'secret', signal: new AbortController().signal }
+const req = { model: 's/small', system: 'Be brief.', prompt: 'Say hi.', maxTokens: 300, key: 'secret', signal: new AbortController().signal }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const answer = (content: string | null, finish = 'stop', usage: unknown = { prompt_tokens: 7, completion_tokens: 3, cost: 0.001 }) => ({
@@ -30,6 +30,7 @@ describe('completeOnce', () => {
         { role: 'user', content: 'Say hi.' },
       ],
     })
+    expect(body).toHaveProperty('max_tokens', 300)
     expect(body).not.toHaveProperty('tools')
     expect(init.body).not.toContain('secret')
   })
@@ -95,6 +96,14 @@ describe('completeOnce', () => {
     const out = await completeOnce(req)
     expect(out).toHaveProperty('error')
     expect(out).toMatchObject({ usage: { promptTokens: 7 } })
+  })
+
+  it("finish_reason 'error' is an error, with or without text", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(answer('a cut-off ans', 'error'))))
+    const out = await completeOnce(req)
+    expect(out).toHaveProperty('error')
+    expect(out).toMatchObject({ usage: { promptTokens: 7 } })
+    expect(out).not.toHaveProperty('text')
   })
 
   it('a reply cut at the length limit still counts as text', async () => {

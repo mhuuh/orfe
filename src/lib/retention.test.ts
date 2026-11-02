@@ -475,6 +475,7 @@ describe('repeat reads in a real reply', () => {
     wholeCopy: () => false,
     history: [],
     startId: null,
+    later: [],
     callsMade: () => 0,
   }
   const write = (body: string) =>

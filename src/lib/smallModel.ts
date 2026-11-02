@@ -6,6 +6,8 @@ export interface SmallRequest {
   model: string
   system: string
   prompt: string
+  /** The longest reply. A prompt that asks for a short one is only a request, and the whole reply is paid for. */
+  maxTokens: number
   key: string
   signal: AbortSignal
 }
@@ -15,6 +17,7 @@ export type SmallReply = { text: string; usage: Usage } | { error: string; usage
 
 const EMPTY = 'The model sent an empty reply.'
 const REFUSED = 'The provider refused this reply.'
+const BROKEN = 'The provider stopped this reply with an error.'
 
 /**
  * One request to a small model, with no stream and no tools. Never throws: a Stop comes back as an
@@ -29,7 +32,11 @@ export async function completeOnce(req: SmallRequest): Promise<SmallReply> {
   let reason: string | undefined
   let usage: Usage | undefined
   try {
-    const events = streamChat({ model: req.model, messages, sessionId: crypto.randomUUID(), stream: false }, req.key, req.signal)
+    const events = streamChat(
+      { model: req.model, messages, sessionId: crypto.randomUUID(), stream: false, maxTokens: req.maxTokens },
+      req.key,
+      req.signal,
+    )
     for await (const e of events) {
       if (e.type === 'content') text += e.text
       if (e.type === 'finish') reason = e.reason
@@ -39,7 +46,7 @@ export async function completeOnce(req: SmallRequest): Promise<SmallReply> {
   } catch (e) {
     return { error: e instanceof Error ? e.message : 'The request failed.' }
   }
-  const error = reason === 'content_filter' ? REFUSED : text.trim() === '' ? EMPTY : null
+  const error = reason === 'content_filter' ? REFUSED : reason === 'error' ? BROKEN : text.trim() === '' ? EMPTY : null
   if (error === null) return { text, usage: usage ?? zeroUsage() }
   return { error, ...(usage ? { usage } : {}) }
 }

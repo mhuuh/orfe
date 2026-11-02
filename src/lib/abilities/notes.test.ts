@@ -31,6 +31,7 @@ const ctx = (callId = 'c1', model = T.id): AbilityCtx => ({
   wholeCopy: () => false,
   history: [],
   startId: null,
+  later: [],
   callsMade: () => 0,
 })
 const call = (name: string, args: unknown, callId?: string): Promise<string> => notesAbility.run(name, args, ctx(callId))

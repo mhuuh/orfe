@@ -311,6 +311,20 @@ describe('streamChat', () => {
   })
 })
 
+describe('max_tokens', () => {
+  const bodyWith = async (extra: { maxTokens?: number }) => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ choices: [] })))
+    vi.stubGlobal('fetch', f)
+    for await (const _ of streamChat({ ...req, stream: false, ...extra }, 'k', new AbortController().signal));
+    return JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string) as Record<string, unknown>
+  }
+
+  it('goes out when given, and only then', async () => {
+    expect(await bodyWith({ maxTokens: 300 })).toHaveProperty('max_tokens', 300)
+    expect(await bodyWith({})).not.toHaveProperty('max_tokens')
+  })
+})
+
 describe('streamChat tool calls', () => {
   const tc = (index: number, f: Record<string, unknown>, id?: string) => ({ index, ...(id ? { id, type: 'function' } : {}), function: f })
 

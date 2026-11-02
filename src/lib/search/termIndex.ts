@@ -4,6 +4,20 @@ import { hashText } from '../hash'
 import type { Message, SearchDoc } from '../types'
 import { wordsOf, wordTokens, tokens } from './tokens'
 
+/**
+ * What a search may return. Give the shorter list. Its ids are read one key at a time, at about 0.8
+ * ms per id under a 6x throttle: 240 ms for 300 ids, with no long stall. A search with few rows
+ * skips this read.
+ */
+export interface SearchOptions {
+  /** Ids of messages that can't count. */
+  exclude?: string[]
+  /** The only ids that can count. Wins over `exclude`. */
+  only?: string[]
+  /** Gets the query words that reached a row cap, so their oldest rows were not read. */
+  onCapped?(words: string[]): void
+}
+
 /** History search talks to this and nothing else, so FTS5 can replace the term index behind it. */
 export interface SearchIndex {
   /** Makes the message's row match what is stored: a new row, an update, or no row if the message or its text is gone. */
@@ -15,11 +29,13 @@ export interface SearchIndex {
    * Best hits first, in one chat, ties newest first. Each query word adds at most 1 to the score,
    * and less the more rows hold it, so a name beats the plain words around it.
    */
-  search(conversationId: string, query: string, limit: number): Promise<{ messageId: string; score: number }[]>
+  search(conversationId: string, query: string, limit: number, options?: SearchOptions): Promise<{ messageId: string; score: number }[]>
   /** One slice of a pass over all messages. True when the pass is done. The next call then starts a new pass. */
   backfill(budgetMs: number): Promise<boolean>
   /** True if no pass has finished, one stopped half way, the last is over a week old, or it was of an older format. */
   passDue(): Promise<boolean>
+  /** True while the index can lack old messages: no pass of this format has finished, or one is under way. */
+  building(): Promise<boolean>
 }
 
 /** Bump this on any change to `filed` or `tokens`. A pass then rebuilds every row. */
@@ -62,7 +78,8 @@ const MIN_PREFIX = 3
 export const MAX_ROWS_PER_TOKEN = 4000
 /**
  * The most keys one search reads. The time of a search is almost all key reads, at about 16
- * microseconds per key under a 6x throttle, so this holds a search near 400 ms. Each token gets its
+ * microseconds per key under a 6x throttle, so this holds a search near 400 ms, plus the ids it was
+ * given in `SearchOptions`, which read far slower per key. Each token gets its
  * share, up to `MAX_ROWS_PER_TOKEN`. The cost: in a query with many tokens, a capped word reaches
  * only its newest rows, and at worst 1,000 rows per token, at 24 distinct tokens. Queries of one or
  * two words never reach this limit.
@@ -201,8 +218,9 @@ export function createSearchIndex(store: Dexie): SearchIndex {
     async removeChat(conversationId) {
       await docs.where('conversationId').equals(conversationId).delete()
     },
-    async search(conversationId, query, limit) {
-      const asked = [...new Set(wordsOf(query))].slice(0, MAX_QUERY_WORDS).map(wordTokens)
+    async search(conversationId, query, limit, { exclude, only, onCapped } = {}) {
+      const words = [...new Set(wordsOf(query))].slice(0, MAX_QUERY_WORDS)
+      const asked = words.map(wordTokens)
       // Forms of a word share stems, so each token is read once.
       const distinct = [...new Set(asked.flat())]
       const perToken = Math.min(MAX_ROWS_PER_TOKEN, Math.floor(MAX_KEYS_PER_SEARCH / Math.max(1, distinct.length)))
@@ -213,6 +231,8 @@ export function createSearchIndex(store: Dexie): SearchIndex {
           return [token, { rows, weight: rarity(reads[i].length >= perToken ? MAX_ROWS_PER_TOKEN : rows.size) }]
         }),
       )
+      const capped = new Set(distinct.filter((_, i) => reads[i].length >= perToken))
+      if (capped.size > 0) onCapped?.(words.filter((_, i) => asked[i].some((t) => capped.has(t))))
       const scores = new Map<number, number>()
       for (const word of asked) {
         // A word's tokens share its point, so a whole word beats a stem that only starts the same.
@@ -222,12 +242,20 @@ export function createSearchIndex(store: Dexie): SearchIndex {
           for (const n of rows) scores.set(n, (scores.get(n) ?? 0) + share)
         }
       }
+      const named = new Set(only ?? exclude)
+      const counts = (messageId: string): boolean => (only ? named.has(messageId) : !named.has(messageId))
+      // Keys only: a row carries its whole term list, and these rows must not use up the limit. If
+      // all the rows fit in the limit, reading them costs less, and `counts` does the same job below.
+      if ((only || named.size > 0) && scores.size > limit) {
+        const listed = new Set(await docs.where('messageId').anyOf([...named]).primaryKeys())
+        for (const n of scores.keys()) if (listed.has(n) === !only) scores.delete(n)
+      }
       // Lowest number first in a tie: that is the newest message.
       const top = [...scores].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, limit)
       const held = await docs.bulkGet(top.map(([n]) => n))
       return top.flatMap(([, score], i) => {
         const row = held[i]
-        return row ? [{ messageId: row.messageId, score }] : []
+        return row && counts(row.messageId) ? [{ messageId: row.messageId, score }] : []
       })
     },
     async backfill(budgetMs) {
@@ -245,6 +273,9 @@ export function createSearchIndex(store: Dexie): SearchIndex {
       if (await cache.get(PLACE)) return true
       const last = await cache.get(FINISHED)
       return last?.value !== FORMAT || Date.now() - last.at > WEEK_MS
+    },
+    async building() {
+      return (await cache.get(PLACE)) !== undefined || (await cache.get(FINISHED))?.value !== FORMAT
     },
   }
 }

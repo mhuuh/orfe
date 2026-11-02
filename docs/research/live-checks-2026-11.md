@@ -247,3 +247,15 @@ Real tool turns through `sendUserMessage`, in a seeded chat of 86 messages with 
 - **Several forms.** Both models did it, unasked by Mikael. Haiku: `kissojen kissat kissan kissoille nimet nimi`, and for an English question it also translated: `ferry lautta lautan lauttaa laiva laivan`. GPT: `kissa nimet kissojen`, and `Mira miran miralle`.
 - **Digest.** Both models used `digest` on their own for "an overview of what happened with Mira". `google/gemini-3.1-flash-lite` wrote a right digest with real ids, from 9 hits, in 2,752 characters of request. The digest alone cost $0.0009 with `reasoningTokens` 0. Its usage went into the chat's totals. Haiku then read a range with `history_read` to check it, 50 messages in one page.
 - **The default model holds.** The catalog still lists `google/gemini-3.1-flash-lite` with a 1M context and with reasoning not mandatory.
+
+### Second run: a wide digest, and Finnish words the stems miss (Haiku 5.5 only)
+
+Total spend about $0.006. All chats had a finished index pass.
+
+- **Wide digest.** A story of 30 messages that name Mira, spread through 92 messages. The digest read orders 1 to 88, and the head said `Read 12 of 30 hits, spread across the chat`. It used `max_tokens` 1500 and did not reach it. Haiku told Mikael that about 18 hits were not read and that it may have missed a beat. So the head works. It then spent two `history_read` calls on the 12 messages it already had.
+- **Stems miss these words.** Control searches on the stored text: `katu` 0 and `kadulla` 1, `vesi` 0 and `veden` 1, `käsi` 0 and `käden` 1. So only a form can reach them.
+- **`vesi`: the forms did the work.** Query `vesi vettä veden veteen hinta maksaa maksoi`. `veden` was the word that hit.
+- **`katu`: found, but this proves little.** Query `katu kadun kadulla katua vanha talo numero`. `kadulla` hit, but those three forms are the example in the tool text, and `numero` matched on its own too.
+- **`käsi`: the forms failed, and another word saved it.** Query `kipsi kipsissä kipsin käsi kättä oikea vasen`. No form of `käsi` hit, because the model gave `kättä` and not `käden`. The hit came from `vasen`, by its stem, against `vasemman`. The right fact was found by luck of a second word.
+
+So a model's forms help, but they are guesses, and a word whose stem changes can still be missed. One clean win, one soft win and one miss is the honest size of this. Other words in a query cover part of the gap.
