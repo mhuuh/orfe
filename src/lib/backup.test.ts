@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { backupDue, exportBackup, importBackup } from './backup'
 import { fallbackModelInfo } from './catalog'
+import { summaries } from './compact/store'
 import { notes, YOU } from './notes/store'
 import { searchIndex } from './search/termIndex'
-import { generate, isGenerating, stop } from './send'
+import { generate, isGenerating, stop, undoReplyWrites } from './send'
 import { db, storage } from './storage'
+import type { ToolPart } from './types'
 
 const DAY = 86_400_000
 
@@ -43,6 +45,40 @@ describe('backup', () => {
     expect(s.streaming).toBe(false)
     expect(s.key).toBe('sk-or-other')
     expect(await storage.getCache('models')).toBeUndefined()
+  })
+
+  it('a Replace round trip gives back every store, filled by real calls', async () => {
+    await storage.setSettings({ key: 'sk-or-secret-123', vaultUsage: { ...(await storage.getSettings()).vaultUsage, cost: 0.5 } })
+    await storage.savePrompt({ name: 'P', parentId: null, text: 'be brief' })
+    const chat = await storage.createConversation({ title: 'Walk' })
+    await storage.appendMessage(chat.id, 'user', { id: 'v1', content: [{ type: 'text', text: 'kirjoita Mira satamaan' }], status: 'done', createdAt: 1 })
+    const part: ToolPart = { type: 'tool', callId: 'call_1', round: 0, model: 'a/m', name: 'notes_write', args: { path: 'chat/mira' }, result: 'Wrote it.', status: 'done' }
+    const reply = await storage.appendMessage(chat.id, 'assistant', { id: 'v2', content: [part, { type: 'text', text: 'Tallensin.' }], status: 'done', createdAt: 1, model: 'a/m' })
+    const written = await notes.write({ path: 'chat/mira', conversationId: chat.id }, { body: 'Mira on satamassa', description: 'Mira' }, { writer: 'a/m', messageId: reply.id, callId: 'call_1' })
+    await notes.write({ path: 'shared/poem', conversationId: chat.id }, { body: 'runo', description: 'poem', protected: true }, YOU)
+    const noteId = 'ok' in written ? written.ok.id : ''
+    await summaries.restore([{ id: 's1', conversationId: chat.id, level: 0, fromOrder: 1, toOrder: 2, sourceHash: 'h', text: 'Mira saapui.', model: 'g', stale: false, editedByYou: true }])
+    await storage.updateConversation(chat.id, { summaryBlock: 'block', notesIndex: 'index', summaryFrom: 0 })
+    await db.proposals.add({ id: 'p1', kind: 'delete', noteIds: [noteId], reason: 'r', createdAt: 1 })
+
+    const stores = db.tables.filter((t) => !['cache', 'searchDocs', 'settings'].includes(t.name))
+    const dump = async () => Object.fromEntries(await Promise.all(stores.map(async (t) => [t.name, await t.toArray()])))
+    const before = await dump()
+    for (const [name, rows] of Object.entries(before)) expect(rows, name).not.toHaveLength(0)
+
+    const file = await exportBackup()
+    expect(await file.text()).not.toContain('sk-or-secret-123')
+    await Promise.all(db.tables.map((t) => t.clear()))
+    await storage.setSettings({ key: 'sk-or-other' })
+    await importBackup(file, 'replace')
+
+    expect(await dump()).toEqual(before)
+    const s = await storage.getSettings()
+    expect(s.key).toBe('sk-or-other')
+    expect(s.vaultUsage.cost).toBe(0.5)
+    await vi.waitFor(async () => expect((await searchIndex.search(chat.id, 'satamaan', 5)).length).toBeGreaterThan(0))
+    // The links between the stores still hold: the write can still be undone from its reply.
+    expect((await undoReplyWrites(reply.id, (await db.messages.get(reply.id))!.versions)).undone).toEqual(['call_1'])
   })
 
   it('merge keeps rows that are not in the file', async () => {
