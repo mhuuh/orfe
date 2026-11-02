@@ -59,6 +59,7 @@ function withConversationDefaults(c: Conversation): Conversation {
     summaryBlock: c.summaryBlock ?? null,
     summaryModel: c.summaryModel ?? null,
     summaryFrom: c.summaryFrom ?? null,
+    stripThrough: c.stripThrough ?? null,
   }
 }
 
@@ -152,6 +153,7 @@ export const storage: Storage = {
       summaryBlock: null,
       summaryModel: null,
       summaryFrom: null,
+      stripThrough: null,
       ...init,
     }
     await db.conversations.add(c)

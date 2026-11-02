@@ -63,6 +63,6 @@ export async function windowInput(c: Conversation, messages: Message[], setting:
     system,
     ratio: c.tokenRatio,
     overheadChars: tools?.json.length ?? 0,
-    stepChars: stepCounter({ modelId: model.id, toolsEnabled: tools !== null, plain: c.plain }, messages),
+    stepChars: stepCounter({ modelId: model.id, toolsEnabled: tools !== null, plain: c.plain, stripThrough: c.stripThrough }, messages),
   }
 }

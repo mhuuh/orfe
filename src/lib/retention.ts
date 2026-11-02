@@ -34,21 +34,36 @@ function stringsIn(v: unknown): string[] {
  * The call ids that still render whole. Reads active versions. A step counts from its message, so
  * a rerolled reply counts from where it sits, not from when it ran. The next user message closes
  * the step's own turn, and each one after it closes one more turn. A pinned reply stays whole.
+ *
+ * `stripThrough` is `Conversation.stripThrough`: a trim strips the finished turns at once, up to
+ * that order. It must stay stored, or a later warm send would bring those results back whole and
+ * change the prefix. The cold check hides results, so it would not see that.
  */
-export function keptWhole(messages: Message[]): Set<string> {
+export function keptWhole(messages: Message[], stripThrough: number | null = null): Set<string> {
   const kept = new Set<string>()
   let userMessages = 0
   for (const m of [...messages].sort((a, b) => b.order - a.order)) {
     const version = m.versions[m.activeVersion]
     if (!version) continue
     if (m.role === 'user') userMessages++
-    const fresh = m.pinned || userMessages - 1 < STRIP_AFTER_TURNS
+    // A turn that is not finished is never stripped, whatever an old mark says.
+    const marked = stripThrough !== null && userMessages > 0 && m.order <= stripThrough
+    const fresh = m.pinned || (userMessages - 1 < STRIP_AFTER_TURNS && !marked)
     for (const p of version.content) {
       if (p.type !== 'tool') continue
       if (fresh || !(big(p.result) || stringsIn(p.args).some(big))) kept.add(p.callId)
     }
   }
   return kept
+}
+
+/** The order of the last message in the finished turns: the one before the last user message. Null: there is none. */
+export function finishedThrough(messages: Message[]): number | null {
+  const orders = messages.filter((m) => m.role === 'user').map((m) => m.order)
+  if (orders.length === 0) return null
+  const lastUser = Math.max(...orders)
+  const before = messages.filter((m) => m.order < lastUser).map((m) => m.order)
+  return before.length > 0 ? Math.max(...before) : null
 }
 
 /** Whether a result goes out as it is. `kept` left out: every step renders whole. */
@@ -83,8 +98,9 @@ export function wholeInWindow(
   version: number,
   page: number,
   sent: (part: ToolPart) => boolean,
+  stripThrough: number | null = null,
 ): boolean {
-  const kept = keptWhole(messages)
+  const kept = keptWhole(messages, stripThrough)
   const inWindow = windowOf([...messages].sort((a, b) => a.order - b.order), startId)
   return inWindow.some((m) =>
     (m.versions[m.activeVersion]?.content ?? []).some((p) => {

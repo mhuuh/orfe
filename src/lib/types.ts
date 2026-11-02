@@ -148,6 +148,12 @@ export interface Conversation {
    * after it is a late chunk, and is filled in by itself. Null: compaction has not run here yet.
    */
   summaryFrom: number | null
+  /**
+   * Big tool results go out as pointers up to this order. A trim sets it, since the prefix is broken
+   * there anyway. It stays stored, so that a later warm send sends the same bytes. Null: no trim has
+   * stripped anything yet.
+   */
+  stripThrough: number | null
 }
 
 export interface Note {

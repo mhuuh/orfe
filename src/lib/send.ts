@@ -8,7 +8,7 @@ import { buildOutgoing, renderRounds, sendsCall, stepCounter } from './normalise
 import { buildIndex } from './notes/index'
 import { notes, writeResult, type UndoReport } from './notes/store'
 import { mergeReasoning, streamChat, type ChatRequest, type OutMessage, type StreamEvent } from './openrouter'
-import { wholeInWindow } from './retention'
+import { finishedThrough, wholeInWindow } from './retention'
 import { searchIndex, SLICE_BUDGET_MS } from './search/termIndex'
 import { addUsage, db, newId, storage } from './storage'
 import { systemFor, systemText } from './system'
@@ -519,6 +519,7 @@ function outgoingFor(
   model: ModelInfo,
   toolsEnabled: boolean,
   plain: boolean,
+  stripThrough: number | null,
 ): OutMessage[] {
   return buildOutgoing(messages, {
     system,
@@ -528,6 +529,7 @@ function outgoingFor(
     modelId: model.id,
     toolsEnabled,
     plain,
+    stripThrough,
   })
 }
 
@@ -551,6 +553,8 @@ export interface ColdInput {
   /** Hash of the tools JSON that goes out. Null: no tools. */
   toolsHash: string | null
   plain: boolean
+  /** The stored strip, as the stored window start. Results are hidden from the check, so it can't change the answer. */
+  stripThrough?: number | null
   anthropicCacheHour: boolean
   now: number
 }
@@ -565,7 +569,7 @@ export function computeCold(a: ColdInput): boolean {
     model: a.model.id,
     provider: PROVIDER_PREFERENCE,
     toolsHash: a.toolsHash,
-    outgoing: outgoingFor(a.messages, a.system, a.windowStartId, a.model, a.toolsHash !== null, a.plain),
+    outgoing: outgoingFor(a.messages, a.system, a.windowStartId, a.model, a.toolsHash !== null, a.plain, a.stripThrough ?? null),
     now: a.now,
     ttlMs: ttlFor(a.model.id, a.anthropicCacheHour),
   })
@@ -613,7 +617,11 @@ async function startReply(
   const setting = conversation.context ?? settings.context
   const tools = toolsFor(conversation, prompt, model)
   const overheadChars = tools?.json.length ?? 0
-  const stepChars = stepCounter({ modelId: model.id, toolsEnabled: tools !== null, plain: conversation.plain }, messages)
+  const stepsAt = (through: number | null) => stepCounter({ modelId: model.id, toolsEnabled: tools !== null, plain: conversation.plain, stripThrough: through }, messages)
+  const finished = finishedThrough(messages)
+  // Deleting the tail frees its orders. The mark comes back to the finished turns, or it would strip the new messages that take them.
+  let stripThrough = conversation.stripThrough === null || finished === null ? null : Math.min(conversation.stripThrough, finished)
+  let stepChars = stepsAt(stripThrough)
   // With no abilities, a call that a model makes up finds nothing to run.
   const enabled = activeAbilities(conversation, prompt, model)
 
@@ -648,11 +656,12 @@ async function startReply(
     model,
     toolsHash: tools?.hash ?? null,
     plain: conversation.plain,
+    stripThrough,
     anthropicCacheHour: settings.anthropicCacheHour,
     now: Date.now(),
   })
   if (wantsIndex(enabled) && (cold || staleIndex || conversation.notesIndex === null)) await refreshIndex()
-  const windowPlan = (start: string | null, order: number | null): Plan =>
+  const planAt = (start: string | null, order: number | null): Plan =>
     planWindow({
       messages,
       windowStartId: start,
@@ -665,6 +674,19 @@ async function startReply(
       overheadChars,
       stepChars,
     })
+  /**
+   * The plan for this start. At a trim the prefix is broken anyway, so the big results of finished
+   * turns go first, and only what that can't free costs a message. Under a count limit a strip frees
+   * nothing, so results stay whole there.
+   */
+  const windowPlan = (start: string | null, order: number | null): Plan => {
+    const first = planAt(start, order)
+    const further = finished !== null && (stripThrough === null || finished > stripThrough)
+    if (!first.trimmed || !further || setting.mode !== 'tokens') return first
+    stripThrough = finished
+    stepChars = stepsAt(stripThrough)
+    return planAt(start, order)
+  }
   let plan = windowPlan(storedId, storedOrder)
   const planned = system
   if (wantsIndex(enabled) && plan.trimmed && !indexFresh) await refreshIndex()
@@ -697,13 +719,15 @@ async function startReply(
       await db.conversations.update(conversationId, { windowStartMessageId: plan.startId, windowStartOrder: plan.startOrder })
     })
   }
+  // The same goes for the strip: a reroll's strip is for its own request.
+  if (!isReroll && stripThrough !== conversation.stripThrough) await storage.updateConversation(conversationId, { stripThrough })
 
   // Rule 5: send effort only when one is chosen and the model supports it. For a stand-in
   // (catalog not loaded) we cannot know, so a chosen effort is still sent rather than dropped.
   const effort =
     conversation.nextEffort !== null && (model.efforts !== null || model.unlisted === true) ? conversation.nextEffort : undefined
   // Built before the new version exists, so a Continue sends the old text.
-  const outgoing = outgoingFor(messages, system, plan.startId, model, tools !== null, conversation.plain)
+  const outgoing = outgoingFor(messages, system, plan.startId, model, tools !== null, conversation.plain, stripThrough)
   // Ratio 1: tokenRatio is the correction to this raw estimate, not a correction of a correction.
   const estimate = estimateTokens(windowOf(messages, plan.startId), system, 1, overheadChars, stepChars)
   const cacheControl: ChatRequest['cacheControl'] = model.id.startsWith('anthropic/')
@@ -722,7 +746,7 @@ async function startReply(
   // twice. A text reply goes out as `outgoing`, because there it joins a reply before it.
   const continues = target.kind === 'continue'
   const history = continues ? sendable(messages, target.messageId) : messages
-  const base = continues ? outgoingFor(history, system, plan.startId, model, tools !== null, conversation.plain) : outgoing
+  const base = continues ? outgoingFor(history, system, plan.startId, model, tools !== null, conversation.plain, stripThrough) : outgoing
   const textReply = continues && !initial.some(isTool) ? outgoing : null
   const version: Version = {
     id: versionId,
@@ -759,6 +783,7 @@ async function startReply(
       version,
       history,
       startId: plan.startId,
+      stripThrough,
       later: stored.slice(history.length).map((m) => m.id),
       base,
       continues,
@@ -844,9 +869,15 @@ interface RunArgs {
   history: Message[]
   /** Where the sent window starts. */
   startId: string | null
+  /** How far this request strips. */
+  stripThrough: number | null
   /** Ids of the stored messages past the cut: `history` is the start of the chat. */
   later: string[]
-  /** History before the reply. Frozen for the whole reply, so each round extends the one before it. */
+  /**
+   * History before the reply. Frozen for the whole reply, so each round extends the one before it.
+   * So a round is never planned: nothing trims or strips inside a reply, and the caps on reads are
+   * what holds a request in flight near the limit.
+   */
   base: OutMessage[]
   continues: boolean
   /** A Continue of a text reply: the history with the old text at the end. */
@@ -946,7 +977,7 @@ async function run(a: RunArgs): Promise<void> {
       pinned: false,
       createdAt: version.createdAt,
     }
-    return wholeInWindow([...a.history, turn], a.startId, path, noteVersion, page, sent)
+    return wholeInWindow([...a.history, turn], a.startId, path, noteVersion, page, sent, a.stripThrough)
   }
 
   /** Calls of this tool that this run finished. A refused call does not count, and a Continue starts at 0, as with rounds. */

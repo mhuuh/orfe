@@ -6,7 +6,7 @@ import { estimateTokens, fingerprint, isCold, planWindow } from './context'
 import { notes, YOU } from './notes/store'
 import { buildOutgoing, renderRounds, sendsCall, stepCounter } from './normalise'
 import type { OutMessage } from './openrouter'
-import { keptWhole, pointerFor, STRIP_AFTER_TURNS, STRIP_MIN_CHARS, wholeInWindow } from './retention'
+import { finishedThrough, keptWhole, pointerFor, STRIP_AFTER_TURNS, STRIP_MIN_CHARS, wholeInWindow } from './retention'
 import { generate, sendUserMessage } from './send'
 import { db, storage } from './storage'
 import type { ContentPart, Message, Role, ToolPart, Version } from './types'
@@ -101,6 +101,54 @@ describe('keptWhole', () => {
   it('counts only what the request holds, so a reroll of an old turn sees the steps before it whole', () => {
     const messages = chat(3)
     expect(toolMessage(buildOutgoing(messages, { ...opts, upToId: 'm7' }))?.content).toBe(READ)
+  })
+})
+
+describe('a strip stored at a trim', () => {
+  it('strips a finished turn before its two turns have passed, and only up to its mark', () => {
+    expect(keptWhole(chat(1), 2).has('c1')).toBe(false)
+    expect(keptWhole(chat(1), 1).has('c1')).toBe(true)
+    expect(keptWhole(chat(1), null).has('c1')).toBe(true)
+  })
+
+  it('leaves a small result and a pinned reply whole, as the turn rule does', () => {
+    const small = chat(1, stepOf('c1', 'small'))
+    expect(keptWhole(small, 2).has('c1')).toBe(true)
+    const messages = chat(1)
+    messages[1] = { ...messages[1], pinned: true }
+    expect(keptWhole(messages, 2).has('c1')).toBe(true)
+  })
+
+  it('never reaches a reply after the last user message, whatever the mark says', () => {
+    const messages = [msg(1, 'user', 'q'), msg(2, 'assistant', [stepOf('c1')])]
+    expect(keptWhole(messages, 9).has('c1')).toBe(true)
+  })
+
+  it('the request, the count and the cold check follow it together', () => {
+    const messages = chat(1)
+    const out = buildOutgoing(messages, { ...opts, stripThrough: 2 })
+    const whole = buildOutgoing(messages, opts)
+    expect(toolMessage(out)?.content).toBe(POINTER)
+    expect(toolMessage(whole)?.content).toBe(READ)
+    // The count is what goes out.
+    const count = stepCounter({ ...ON, stripThrough: 2 }, messages)
+    const part = stepOf('c1')
+    expect(count(part)).toBe(part.name.length + JSON.stringify(part.args).length + POINTER.length)
+    expect(isCold(lastRequest(whole), { model: 'm/a', provider: null, toolsHash: null, outgoing: out, now: 0, ttlMs: 1000 })).toBe(false)
+  })
+
+  it('a stripped read is no copy, so the same read gives the text again', () => {
+    const messages = chat(1)
+    const sent = () => true
+    expect(wholeInWindow(messages, null, PATH, 7, 1, sent)).toBe(true)
+    expect(wholeInWindow(messages, null, PATH, 7, 1, sent, 2)).toBe(false)
+  })
+
+  it('finishedThrough is the message before the last user message', () => {
+    expect(finishedThrough(chat(2))).toBe(4)
+    expect(finishedThrough([msg(1, 'user', 'q')])).toBeNull()
+    expect(finishedThrough([msg(1, 'assistant', 'a')])).toBeNull()
+    expect(finishedThrough([msg(3, 'user', 'q'), msg(1, 'assistant', 'a')])).toBe(1)
   })
 })
 

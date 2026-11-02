@@ -22,6 +22,8 @@ export interface StepContext {
   toolsEnabled: boolean
   /** A plain chat sends every step as a flat line, as with tools off. Off brings the real calls back. */
   plain: boolean
+  /** `Conversation.stripThrough`, or a reroll's own value. Left out: no trim has stripped anything. */
+  stripThrough?: number | null
 }
 
 export interface BuildOptions extends StepContext {
@@ -164,7 +166,7 @@ function render(content: ContentPart[], o: RoundOptions, media: MediaOptions): O
  * one flat line. `messages`: what the request is built from, since it decides what is stripped.
  */
 export function stepCounter(s: StepContext, messages: Message[]): (part: ToolPart) => number {
-  const o = { ...storedRounds(s), kept: keptWhole(messages) }
+  const o = { ...storedRounds(s), kept: keptWhole(messages, s.stripThrough) }
   return (part) => {
     if (!isCall(part, o)) return describeStep(part).past.length
     const { name, arguments: args } = toCall(part, o).function
@@ -192,7 +194,7 @@ export function buildOutgoing(messages: Message[], opts: BuildOptions): OutMessa
 
   const rule = ruleFor(opts.modelId)
   // Counted over the cut, so a reroll strips by what it sends.
-  const stored = { ...storedRounds(opts), kept: keptWhole(sorted) }
+  const stored = { ...storedRounds(opts), kept: keptWhole(sorted, opts.stripThrough) }
 
   // drop dividers, map parts, drop empties, merge consecutive same-role
   // A reply with real calls stays apart as a block: a merge would break its call and tool pairs.

@@ -1196,6 +1196,140 @@ describe('tool loop', () => {
   })
 })
 
+describe('a trim strips before it drops', () => {
+  const OLD = 'u'.repeat(400)
+  const ANSWER = 'Here is my long answer.'
+  const read = (i: number): ToolPart => ({
+    type: 'tool',
+    callId: `read${i}`,
+    round: 0,
+    model: T.id,
+    name: 'notes_read',
+    args: { path: `chat/n${i}` },
+    result: `chat/n${i}, version 1: d\n${'x'.repeat(7900)}`,
+    status: 'done',
+  })
+  const version = (content: Version['content']): Version => ({ id: newId(), content, status: 'done', createdAt: 1 })
+  const say = (text: string) => version([{ type: 'text', text }])
+
+  /** The review's probe: defaults, a system text of 12,000, 12 short turns, a reply with big reads. */
+  async function longChat(reads: number) {
+    const p = await storage.savePrompt({ name: 'P', parentId: null, text: 's'.repeat(12000) })
+    // No summary pass, so each stubbed response goes to a reply.
+    await storage.updateConversation(convId, { systemPromptRef: p.id, nextModel: T.id, abilities: { compaction: false } })
+    for (let i = 0; i < 12; i++) {
+      await storage.appendMessage(convId, 'user', say(OLD))
+      await storage.appendMessage(convId, 'assistant', say('a'.repeat(1600)))
+    }
+    await storage.appendMessage(convId, 'user', say('read my notes'))
+    return storage.appendMessage(convId, 'assistant', version([...Array.from({ length: reads }, (_, i) => read(i)), { type: 'text', text: ANSWER }]))
+  }
+  const toolTexts = (f: ReturnType<typeof stubFetch>, i: number) => bodyOf(f, i).messages.filter((m) => m.role === 'tool').map((m) => m.content as string)
+
+  it('a cold send keeps the old messages and the reply, and the results go out as pointers', async () => {
+    const big = await longChat(10)
+    const f = stubFetch(() => sse(reply('two')))
+    await sendUserMessage(convId, 'and the second one?', { reply: true, model: T })
+
+    const sent = JSON.stringify(bodyOf(f, 0).messages)
+    expect(sent).toContain(OLD)
+    expect(sent).toContain(ANSWER)
+    const tools = toolTexts(f, 0)
+    expect(tools).toHaveLength(10)
+    for (const t of tools) expect(t).toMatch(/^\(.*Stripped\./)
+    const c = (await storage.getConversation(convId))!
+    expect(c.windowStartMessageId).toBeNull()
+    expect(c.stripThrough).toBe(big.order)
+    // Stored whole: a strip happens at render time only.
+    expect((await db.messages.get(big.id))!.versions[0].content[0]).toEqual(read(0))
+  })
+
+  it('the next warm send keeps those results as pointers, so its prefix is the same bytes', async () => {
+    await longChat(10)
+    const f = stubFetch(() => sse(reply('two')), () => sse(reply('three')))
+    await sendUserMessage(convId, 'and the second one?', { reply: true, model: T })
+    await sendUserMessage(convId, 'and the third?', { reply: false })
+    expect(await coldNow(T)).toBe(false)
+    await generate(convId, { kind: 'new' }, T)
+
+    const [first, second] = [bodyOf(f, 0).messages, bodyOf(f, 1).messages]
+    expect(JSON.stringify(second.slice(0, first.length))).toBe(JSON.stringify(first))
+    expect(second).toHaveLength(first.length + 2)
+  })
+
+  it('a warm send over the limit strips too, and drops nothing', async () => {
+    setAbilitiesForTest([ability(async (_n, args) => `read ${JSON.stringify(args)}\n${'x'.repeat(7900)}`, 'notes_read')])
+    await longChat(0)
+    const calls = Array.from({ length: 14 }, (_, i): [string, string, string] => [`c${i}`, 'notes_read', `{"n":${i}}`])
+    const f = stubFetch(() => sse(asks(...calls)), () => sse(reply('answer')), () => sse(reply('next')))
+    await sendUserMessage(convId, 'read them all', { reply: true, model: T })
+    await sendUserMessage(convId, 'and now?', { reply: false })
+    expect(await coldNow(T)).toBe(false)
+    // The stub reports 10 tokens, which would halve the count.
+    await storage.updateConversation(convId, { tokenRatio: 1 })
+    await generate(convId, { kind: 'new' }, T)
+
+    expect(JSON.stringify(bodyOf(f, 2).messages)).toContain(OLD)
+    for (const t of toolTexts(f, 2)) expect(t.length).toBeLessThan(200)
+    expect((await storage.getConversation(convId))!.windowStartMessageId).toBeNull()
+  })
+
+  it('drops messages only for what the strip could not free', async () => {
+    await longChat(10)
+    const big = 'b'.repeat(70000)
+    await storage.appendMessage(convId, 'user', say(big))
+    await storage.appendMessage(convId, 'assistant', say('c'))
+    const f = stubFetch(() => sse(reply('two')))
+    await sendUserMessage(convId, 'next', { reply: true, model: T })
+
+    const c = (await storage.getConversation(convId))!
+    expect(c.windowStartMessageId).not.toBeNull()
+    expect(JSON.stringify(bodyOf(f, 0).messages)).not.toContain(OLD)
+    expect(c.stripThrough).toBe((await storage.listMessages(convId)).at(-3)!.order)
+  })
+
+  it('leaves results alone when the window fits', async () => {
+    await longChat(1)
+    const f = stubFetch(() => sse(reply('two')))
+    await sendUserMessage(convId, 'next', { reply: true, model: T })
+    expect(toolTexts(f, 0)[0]).toBe(read(0).result)
+    expect((await storage.getConversation(convId))!.stripThrough).toBeNull()
+  })
+
+  it('a count limit stays a count: a strip would free nothing', async () => {
+    await longChat(10)
+    await storage.setChatContext(convId, () => ({ mode: 'messages', limit: 6, trimTo: 0.5 }))
+    const f = stubFetch(() => sse(reply('two')))
+    await sendUserMessage(convId, 'next', { reply: true, model: T })
+    expect((await storage.getConversation(convId))!.stripThrough).toBeNull()
+    expect(toolTexts(f, 0)[0]).toBe(read(0).result)
+  })
+
+  it('a reroll strips for its own request and stores nothing', async () => {
+    await longChat(10)
+    const last = await storage.appendMessage(convId, 'user', say('next'))
+    const target = await storage.appendMessage(convId, 'assistant', say('old answer'))
+    const f = stubFetch(() => sse(reply('new answer')))
+    await generate(convId, { kind: 'reroll', messageId: target.id }, T)
+
+    expect(toolTexts(f, 0)[0]).toMatch(/Stripped\./)
+    expect((await storage.getConversation(convId))!.stripThrough).toBeNull()
+    expect(last.order).toBeLessThan(target.order)
+  })
+
+  it('a reply on an order that a delete freed is not stripped by the old mark', async () => {
+    const big = await longChat(10)
+    stubFetch(() => sse(reply('two')), () => sse(reply('three')))
+    await sendUserMessage(convId, 'next', { reply: true, model: T })
+    expect((await storage.getConversation(convId))!.stripThrough).toBe(big.order)
+    // Delete the tail, so that the orders come round again.
+    for (const m of (await storage.listMessages(convId)).filter((x) => x.order >= big.order - 1)) await storage.deleteMessage(m.id)
+    await sendUserMessage(convId, 'again', { reply: true, model: T })
+
+    expect((await storage.getConversation(convId))!.stripThrough).toBeLessThan(big.order - 1)
+  })
+})
+
 describe('tool loop: Continue', () => {
   beforeEach(() => setAbilitiesForTest([ability()]))
 
