@@ -45,7 +45,7 @@ The one design idea: **the model does the curating, and code sets the walls.** M
 
 ## 4. Data model
 
-Shapes are a starting point. A builder may adjust names, not meanings. Dexie schema v3, with defaults on read as usual. `Note`, `NoteRevision` and `Summary` are new tables. (my call)
+Shapes are a starting point. A builder may adjust names, not meanings. Dexie schema v5, with defaults on read as usual. `Note`, `NoteRevision` and `Summary` came in v3, the term index in v4, and `Proposal` in v5. (my call)
 
 ```ts
 // A tool step lives inside the reply, in order, so a reply stays one message.
@@ -232,7 +232,7 @@ A kept call and result pair stays a pair: only the text shrinks. Big write argum
 
 Two tools: `history_search` and `history_read`. They search verbatim active messages outside the window, never the summaries. A hit returns the message plus one neighbour on each side, with ids. Cap the search rounds per turn.
 
-**Index:** a Dexie multiEntry term index inside `storage.ts`, written in the same transaction as the message, behind a `SearchIndex` interface so FTS5 can replace it. Keep `ä` and `ö`. Index the raw token plus Snowball Finnish and English stems. Use prefix search, and let the tool description ask for several inflected forms. Backfill existing chats in small batches while idle. (my call, from the report)
+**Index:** a Dexie multiEntry term index in `search/termIndex.ts`, written when a message settles and not in its transaction, so a stream never tokenises, behind a `SearchIndex` interface so FTS5 can replace it. Keep `ä` and `ö`. Index the raw token plus Snowball Finnish and English stems. Use prefix search, and let the tool description ask for several inflected forms. Backfill existing chats in small batches while idle. (my call, from the report)
 
 **Digest:** `history_search` takes an optional `digest` question for wide looks, like "what happened with Mira across this chat?". The summary model reads the hits and returns a short digest with message ids. This happens before anything enters the context, so it costs no cache. If it fails, return plain hits. (agreed)
 
