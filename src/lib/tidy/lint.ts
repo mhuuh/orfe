@@ -57,13 +57,14 @@ function brokenLinks(notes: Note[]): Finding[] {
 const keyOf = (last: string): string => stem(lower(last).replace(/[-_\s]/g, ''))
 
 /** Most notes in one bucket that the typo pass compares pair by pair. */
-const MAX_BUCKET = 300
+const MAX_BUCKET = 100
 
 /**
  * Near-identical paths: same shelf, same folder, and a last part that is the same after
  * lower-casing, dropping '-', '_' and spaces and one final plural 's' ('insect', 'Insects',
  * 'my-list', 'mylist'), or one letter apart from 8 letters up, like the store's nearMatch.
- * Paths whose numbers differ ('chapter-1', 'chapter-2') never match.
+ * Paths whose numbers differ never match: the digit groups of the written last part must be equal
+ * ('chapter-1' and 'chapter-2', '2026-1-11' and '2026-11-1', 'part-1-2' and 'part-12').
  *
  * Cost: notes are first grouped by shelf and folder, then by key. Equal keys cost one map lookup
  * each. The typo pass only compares keys that share their first 4 or last 4 letters and their
@@ -83,7 +84,9 @@ function nearDuplicates(notes: Note[]): Finding[] {
   const out: Finding[] = []
   for (const list of folders.values()) {
     if (list.length < 2) continue
-    const keys = list.map((n) => keyOf(n.path.slice(n.path.lastIndexOf('/') + 1)))
+    const lasts = list.map((n) => n.path.slice(n.path.lastIndexOf('/') + 1))
+    const nums = lasts.map((l) => digits(l))
+    const keys = lasts.map(keyOf)
     const parent = list.map((_, i) => i)
     const root = (i: number): number => {
       while (parent[i] !== i) i = parent[i] = parent[parent[i]]
@@ -95,8 +98,9 @@ function nearDuplicates(notes: Note[]): Finding[] {
 
     const same = new Map<string, number>()
     keys.forEach((k, i) => {
-      const first = same.get(k)
-      if (first === undefined) same.set(k, i)
+      const id = `${k}|${nums[i]}`
+      const first = same.get(id)
+      if (first === undefined) same.set(id, i)
       else join(first, i)
     })
 
@@ -108,7 +112,7 @@ function nearDuplicates(notes: Note[]): Finding[] {
     }
     keys.forEach((k, i) => {
       if (k.length < MIN_TYPO_LETTERS) return
-      const d = digits(k)
+      const d = nums[i]
       add(`s${k.slice(0, 4)}|${d}`, i)
       add(`e${k.slice(-4)}|${d}`, i)
     })
@@ -141,12 +145,14 @@ function nearDuplicates(notes: Note[]): Finding[] {
  * The free check: broken links, oversized notes and near-identical paths. No model call, no
  * writes. Notes in Trash are skipped. A protected note is never named, because a run may not
  * change it. An oversize note is one over MAX_BODY, the cap a model has when it writes.
+ * Known gap: a note too big for any run (over MAX_RUN_CHARS) is not flagged. A run could never
+ * take it in, so the finding could never clear and would wake a paid run again and again.
  * The order of the result does not depend on the order of the input.
  */
 export function lintNotes(notes: Note[]): Finding[] {
   const live = notes.filter((n) => n.deletedAt === null).sort(byPlace)
   const open = live.filter((n) => !n.protected)
-  const oversize: Finding[] = open.filter((n) => n.body.length > MAX_BODY).map((n) => ({ kind: 'oversize', noteIds: [n.id] }))
+  const oversize: Finding[] = open.filter((n) => n.body.length > MAX_BODY && costOf(n) <= MAX_RUN_CHARS).map((n) => ({ kind: 'oversize', noteIds: [n.id] }))
   const dupes = nearDuplicates(open).sort((a, b) => (a.noteIds[0] < b.noteIds[0] ? -1 : 1))
   return [...brokenLinks(live), ...oversize, ...dupes]
 }
@@ -170,7 +176,8 @@ function shared(a: string[], b: string[]): number {
  * least difference in depth, then path order. Stops at MAX_RUN_NOTES notes or MAX_RUN_CHARS
  * characters. A note that does not fit is skipped and the next one is tried, so one huge flagged
  * note never sinks the run. Notes in Trash and protected notes are never flagged; a protected
- * note may come as context after the flagged ones, at the cost of its metadata only.
+ * note may come as context after the flagged ones, with its body emptied (its bodyHash stays
+ * for the check after a run), at the cost of its metadata only.
  * Cost: one pass over the notes for each distinct flagged folder.
  */
 export function selectForRun(findings: Finding[], notes: Note[]): Note[] {
@@ -194,7 +201,7 @@ export function selectForRun(findings: Finding[], notes: Note[]): Note[] {
   const take = (n: Note): void => {
     const cost = costOf(n)
     if (picked.length >= MAX_RUN_NOTES || chars + cost > MAX_RUN_CHARS) return
-    picked.push(n)
+    picked.push(n.protected ? { ...n, body: '' } : n)
     chars += cost
   }
   for (const n of flagged) take(n)

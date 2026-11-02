@@ -56,6 +56,9 @@ describe('lintNotes', () => {
     expect(lintNotes(pair('recipes/a', 'recipes/b'))).toEqual([])
     expect(lintNotes(pair('books/chapter-1', 'books/chapter-2'))).toEqual([])
     expect(lintNotes(pair('books/chapter-10', 'books/chapter-11'))).toEqual([])
+    expect(lintNotes(pair('journal/2026-1-11', 'journal/2026-11-1'))).toEqual([])
+    expect(lintNotes(pair('book/part-1-2', 'book/part-12'))).toEqual([])
+    expect(lintNotes(pair('w/week-1-1', 'w/week-11'))).toEqual([])
     expect(lintNotes(pair('x/bread', 'x/break'))).toEqual([])
     // Same name in two folders is not a near-duplicate.
     expect(lintNotes(pair('a/insect', 'b/insects'))).toEqual([])
@@ -67,6 +70,11 @@ describe('lintNotes', () => {
     const guarded = note({ id: 'g', path: 'a/guarded', body: 'x'.repeat(MAX_BODY + 1), protected: true })
     const trashed = note({ id: 't', path: 'a/trashed', body: 'x'.repeat(MAX_BODY + 1), deletedAt: 3 })
     expect(lintNotes([big, edge, guarded, trashed])).toEqual([{ kind: 'oversize', noteIds: ['big'] }])
+  })
+
+  it('does not flag a note too big for any run, since the finding could never clear', () => {
+    const huge = note({ id: 'huge', path: 'a/huge', body: 'x'.repeat(MAX_RUN_CHARS + 1) })
+    expect(lintNotes([huge])).toEqual([])
   })
 
   it('never names a protected note, in a duplicate or a broken link', () => {
@@ -140,6 +148,10 @@ describe('selectForRun', () => {
     const guard = note({ id: 'g', path: 'f/guarded', protected: true, body: 'g'.repeat(MAX_RUN_CHARS * 2) })
     const got = selectForRun(flag('a', 'b', 'g'), [a, b, guard]).map((n) => n.id)
     expect(got).toEqual(['a', 'b', 'g'])
+    const ctx = selectForRun(flag('a', 'b'), [a, b, guard]).find((n) => n.id === 'g')
+    expect(ctx?.body).toBe('')
+    expect(ctx?.bodyHash).toBe(guard.bodyHash)
+    expect(guard.body).not.toBe('')
     // Even if a finding named it, it is context only: it comes after the flagged notes.
     expect(selectForRun(flag('g', 'a'), [guard, a]).map((n) => n.id)).toEqual(['a', 'g'])
   })
