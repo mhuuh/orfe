@@ -83,12 +83,12 @@ export function shelfOf(path: string, conversationId: string): { shelf: string; 
 }
 
 /** Drops a plural 's'. Short words keep it: 'news' is not 'new'. */
-function stem(s: string): string {
+export function stem(s: string): string {
   const k = s.toLowerCase()
   return k.length > 4 && k.endsWith('s') && !k.endsWith('ss') ? k.slice(0, -1) : k
 }
 
-function distance(a: string, b: string): number {
+export function distance(a: string, b: string): number {
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
   for (let i = 1; i <= a.length; i++) {
     const cur = [i]
@@ -100,9 +100,9 @@ function distance(a: string, b: string): number {
   return prev[b.length]
 }
 
-const digits = (s: string) => s.replace(/\D+/g, ' ').trim()
+export const digits = (s: string) => s.replace(/\D+/g, ' ').trim()
 
-const MIN_TYPO_LETTERS = 8
+export const MIN_TYPO_LETTERS = 8
 
 /**
  * Find an existing path that is probably the same note: same folder, and a last part that
