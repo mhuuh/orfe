@@ -36,6 +36,8 @@ export function longAge(at: number, now: number): string {
 export function revisionWord(r: NoteRevision): string {
   const { before, after } = r
   if (r.undoes !== undefined) return 'undo'
+  if (r.mergedFrom) return `from ${noteName(r.mergedFrom.path)}`
+  if (r.merged) return 'merged'
   if (!before) return 'created'
   if (!after) return 'deleted'
   if (before.deletedAt !== null) return 'restored'

@@ -12,6 +12,7 @@ interface Props {
   /** Above 0: scroll to this chat's shelf. A new number scrolls again. */
   jump?: number
   onOpen: (id: string) => void
+  onReview: () => void
 }
 
 const MAX_HITS = 50
@@ -220,7 +221,7 @@ function Shelf({ label, list, now, onOpen, ref }: ShelfProps) {
   )
 }
 
-export function Vault({ conversationId, jump = 0, onOpen }: Props) {
+export function Vault({ conversationId, jump = 0, onOpen, onReview }: Props) {
   const [query, setQuery] = useState('')
   /** The query that last sat still. */
   const [settled, setSettled] = useState('')
@@ -231,8 +232,8 @@ export function Vault({ conversationId, jump = 0, onOpen }: Props) {
   const chatShelf = useRef<HTMLElement>(null)
 
   const data = useLiveQuery(async () => {
-    const [all, chats, trash] = await Promise.all([notes.all(), storage.listConversations(), notes.trash()])
-    return { all, chats, trash }
+    const [all, chats, trash, proposals] = await Promise.all([notes.all(), storage.listConversations(), notes.trash(), notes.proposals()])
+    return { all, chats, trash, waiting: proposals.length }
   }, [])
 
   const loaded = data !== undefined
@@ -253,7 +254,7 @@ export function Vault({ conversationId, jump = 0, onOpen }: Props) {
 
   if (!data) return null
   const now = Date.now()
-  const { all, chats, trash } = data
+  const { all, chats, trash, waiting } = data
   const title = (id: string): string | undefined => chats.find((c) => c.id === id)?.title
   const here = conversationId ? title(conversationId) : undefined
   const shelfName = (shelf: string): string => (shelf === 'shared' ? 'Shared' : shelf === conversationId ? 'This chat' : (title(shelf) ?? 'No chat'))
@@ -303,7 +304,12 @@ export function Vault({ conversationId, jump = 0, onOpen }: Props) {
         </>
       ) : (
         <>
-          {/* Task 22 mounts the To review row here. */}
+          {waiting > 0 && (
+            <button className={css.review} onClick={onReview}>
+              <span>{waiting} to review</span>
+              <span className={css.right}>›</span>
+            </button>
+          )}
           <Shelf label="Shared" list={all.filter((n) => n.shelf === 'shared')} now={now} onOpen={onOpen} />
           {conversationId && (
             <Shelf

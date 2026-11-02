@@ -1,7 +1,8 @@
 import { isIdle } from '../appUpdate'
 import { hashText } from '../hash'
+import { holdsEveryLine } from '../notes/lines'
 import { MAX_BODY, normalisePath, safeCut, shelfOf, shownPath } from '../notes/rules'
-import { notes, refOf, type Result, type Writer } from '../notes/store'
+import { notes, refOf, type Result, type RevertReport, type Writer } from '../notes/store'
 import { completeOnce } from '../smallModel'
 import { addUsage, newId, storage } from '../storage'
 import type { Note, Proposal, Settings } from '../types'
@@ -58,54 +59,6 @@ type Action =
 
 type Instant = Extract<Action, { type: 'move' | 'tag' | 'describe' }>
 type Waiting = Extract<Action, { type: 'merge' | 'delete' }>
-
-/** Stands for a run of blank lines between two lines of a text. */
-const BREAK = null
-type Token = string | typeof BREAK
-
-/** A text's non-empty lines, with one BREAK for each run of blank lines between them. */
-function tokensOf(text: string): Token[] {
-  const tokens: Token[] = []
-  for (const line of text.split(/\r?\n/)) {
-    if (line.trim() !== '') tokens.push(line)
-    else if (tokens.length > 0 && tokens.at(-1) !== BREAK) tokens.push(BREAK)
-  }
-  if (tokens.at(-1) === BREAK) tokens.pop()
-  return tokens
-}
-
-/** Whether `part` stands inside `whole` as one unbroken run. */
-function standsWhole(part: Token[], whole: Token[]): boolean {
-  for (let from = 0; from + part.length <= whole.length; from++) {
-    if (part.every((t, i) => t === whole[from + i])) return true
-  }
-  return false
-}
-
-/**
- * This is what holds a merge to Mikael's rule, that tidying may only reorganise. The prompt only
- * asks. Lines match exact to the character, so a changed space or accent fails, and a failed
- * merge is dropped. Both ways must hold:
- * - Each source stands in `merged` as one unbroken run, its stanza breaks too. So a poem can't be
- *   reordered, cut, or zipped with another note. Two runs may overlap, so a line that ends one
- *   source and starts the next may stand once, and two copies of a note may stand once.
- * - Each non-empty line of `merged` comes from a source, no more often than its total across
- *   them. So a merge adds nothing: no heading, no summary, no planted line.
- * Check it again at apply time: a note can change.
- */
-export function holdsEveryLine(merged: string, sources: string[]): boolean {
-  const tokens = tokensOf(merged)
-  const each = sources.map(tokensOf)
-  if (!each.every((s) => standsWhole(s, tokens))) return false
-  const left = new Map<string, number>()
-  for (const t of each.flat()) if (t !== BREAK) left.set(t, (left.get(t) ?? 0) + 1)
-  return tokens.every((t) => {
-    if (t === BREAK) return true
-    const n = left.get(t) ?? 0
-    left.set(t, n - 1)
-    return n > 0
-  })
-}
 
 const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
 
@@ -284,6 +237,40 @@ let current: AbortController | null = null
 /** Stops the run under way. What it applied stays, and the check after a run still happens. */
 export function stopTidy(): void {
   current?.abort()
+}
+
+export interface TidyLine {
+  runId: string
+  count: number
+}
+
+/**
+ * The last run, if its "Tidied 3 notes" line has not shown yet. The first call gets it, so a run
+ * shows once, whatever a tab or an app start does later. A run still writes while its count is 0.
+ * Later, a count of 0 means the app stopped part way, so the line counts what the run wrote.
+ */
+export async function claimTidyLine(): Promise<TidyLine | null> {
+  const run = (await storage.getSettings()).lastTidyRun
+  if (!run || run.shown || (running && run.count === 0)) return null
+  const count = await notes.runCount(run.runId)
+  let won = false
+  await storage.mutateSettings((s) => {
+    if (s.lastTidyRun?.runId !== run.runId || s.lastTidyRun.shown) return null
+    won = true
+    return { lastTidyRun: count > 0 ? { runId: run.runId, count, shown: true } : null }
+  })
+  return won && count > 0 ? { runId: run.runId, count } : null
+}
+
+/** Takes a run back and forgets it, so it can't be taken back twice. Null: it is not the last run any more. */
+export async function undoTidyRun(runId: string): Promise<RevertReport | null> {
+  let mine = false
+  await storage.mutateSettings((s) => {
+    if (s.lastTidyRun?.runId !== runId) return null
+    mine = true
+    return { lastTidyRun: null }
+  })
+  return mine ? notes.revertRun(runId) : null
 }
 
 /** The run itself. `all`: every live note. `fresh`: the findings not handled yet. `handled`: the rest. */

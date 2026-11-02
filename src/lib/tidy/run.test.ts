@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { noteDraft, resetAppUpdate } from '../appUpdate'
 import { fallbackModelInfo } from '../catalog'
 import { hashText } from '../hash'
+import { holdsEveryLine } from '../notes/lines'
 import { MAX_BODY } from '../notes/rules'
 import { notes, YOU, type Result, type WriteInput } from '../notes/store'
 import { deleteChat, generate, isGenerating, stop } from '../send'
 import { db, storage } from '../storage'
 import type { Note } from '../types'
-import { DAY, holdsEveryLine, maybeTidy, RUN_MS, stopTidy, TIDY_MAX_TOKENS } from './run'
+import { claimTidyLine, DAY, maybeTidy, RUN_MS, stopTidy, TIDY_MAX_TOKENS, undoTidyRun } from './run'
 
 const NOW = 1_800_000_000_000
 const MODEL = fallbackModelInfo('x/y')
@@ -229,7 +230,7 @@ describe('what a run sends', () => {
   it('sends the selected notes and nothing else that is private', async () => {
     await broken('shared/poems/hub')
     await write('shared/far/away', 'A body on the same shelf')
-    const other = await write('chat/elsewhere', 'A body on a chat shelf', {}, 'c2')
+    const other = await write('chat/elsewhere', 'A body on a chat shelf', {}, 'a-private-chat-id')
     const chat = await storage.createConversation({ title: 'A private chat title' })
     await storage.appendMessage(chat.id, 'user', { id: 'v', content: [{ type: 'text', text: 'A private message' }], status: 'done' } as never)
     await maybeTidy(NOW)
@@ -1059,5 +1060,70 @@ describe('handled findings', () => {
     expect(calls).toHaveLength(2)
     await maybeTidy(NOW + 2 * DAY)
     expect(calls).toHaveLength(2)
+  })
+})
+
+describe('the tidied line', () => {
+  async function tagged(): Promise<Note> {
+    const a = await broken()
+    replies(() => [{ type: 'tag', id: a.id, tags: ['t'] }])
+    await maybeTidy(NOW)
+    return a
+  }
+
+  it('is claimed once for a run, so a later start shows nothing', async () => {
+    await tagged()
+    const first = await claimTidyLine()
+    expect(first).toMatchObject({ count: 1 })
+    expect(await claimTidyLine()).toBeNull()
+    expect((await settings()).lastTidyRun).toMatchObject({ runId: first?.runId, shown: true })
+  })
+
+  it('stays away while the run is under way', async () => {
+    const a = await broken()
+    let during: Awaited<ReturnType<typeof claimTidyLine>> | undefined
+    const { edit } = notes
+    const spy = vi.spyOn(notes, 'edit').mockImplementation(async (...args) => {
+      during = await claimTidyLine()
+      return edit(...args)
+    })
+    replies(() => [{ type: 'tag', id: a.id, tags: ['t'] }])
+    await maybeTidy(NOW)
+    spy.mockRestore()
+    expect(during).toBeNull()
+    expect(await claimTidyLine()).toMatchObject({ count: 1 })
+  })
+
+  it('after a crash, a count of 0 still shows the notes the run changed', async () => {
+    const a = await tagged()
+    await storage.mutateSettings((s) => ({ lastTidyRun: s.lastTidyRun && { ...s.lastTidyRun, count: 0 } }))
+    expect(await claimTidyLine()).toMatchObject({ count: 1 })
+    expect((await settings()).lastTidyRun?.count).toBe(1)
+    expect((await fresh(a.id)).tags).toEqual(['t'])
+  })
+
+  it('a crash before the first change leaves nothing to show, and clears', async () => {
+    await storage.setSettings({ lastTidyRun: { runId: 'no-writes', count: 0 } })
+    expect(await claimTidyLine()).toBeNull()
+    expect((await settings()).lastTidyRun).toBeNull()
+  })
+
+  it('Undo takes the run back and clears it. A second tap does nothing', async () => {
+    const a = await tagged()
+    const run = await claimTidyLine()
+    expect(await undoTidyRun(run?.runId as string)).toEqual({ undone: [a.id], kept: [] })
+    expect((await fresh(a.id)).tags).toEqual([])
+    expect((await settings()).lastTidyRun).toBeNull()
+    expect(await undoTidyRun(run?.runId as string)).toBeNull()
+  })
+
+  it('Undo says what stayed', async () => {
+    const a = await tagged()
+    const run = await claimTidyLine()
+    const now = await fresh(a.id)
+    okNote(await notes.edit({ path: 'shared/hub', conversationId: 'c1' }, { tags: ['t', 'mine'], expectedVersion: now.version }, YOU))
+    expect(await undoTidyRun(run?.runId as string)).toEqual({ undone: [], kept: [a.id] })
+    expect((await fresh(a.id)).tags).toEqual(['t', 'mine'])
+    expect((await settings()).lastTidyRun).toBeNull()
   })
 })

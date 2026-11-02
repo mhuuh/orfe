@@ -31,6 +31,26 @@
   box-shadow: inset 0 0 0 1px var(--mute);
 }
 
+/* The mockup's row. It shows only when something waits. */
+.review {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: var(--s5);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .shelf {
   margin-bottom: var(--s5);
 }
@@ -225,6 +245,7 @@
 }
 
 .row:focus-visible,
+.review:focus-visible,
 .trash:focus-visible,
 .showAll:focus-visible,
 .chip:focus-visible,

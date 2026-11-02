@@ -1,7 +1,8 @@
 import { hashText } from '../hash'
 import { db, newId } from '../storage'
 import type { Note, NoteRevision, Proposal } from '../types'
-import { PROTECTED, badPathText, checkDescription, checkWrite, echo, nearMatch, sameWords, shelfOf, shownPath } from './rules'
+import { holdsEveryLine } from './lines'
+import { PROTECTED, badPathText, checkDescription, checkWrite, echo, nearMatch, noteName, sameWords, shelfOf, shownPath } from './rules'
 
 /** The note store. With `storage.ts`, this file is the Dexie seam for notes (Ruling P3). */
 
@@ -88,6 +89,8 @@ export interface NoteStore {
   setProtected(id: string, on: boolean, by: Writer): Promise<Result>
   /** Oldest first. */
   revisions(noteId: string): Promise<NoteRevision[]>
+  /** How many notes a tidy run wrote to. */
+  runCount(runId: string): Promise<number>
   revert(revisionId: string, by: Writer): Promise<'done' | 'changed-later'>
   /**
    * Takes back a tidy run. A later edit stays: each path, tag list or description goes back only
@@ -98,10 +101,27 @@ export interface NoteStore {
   /**
    * Adds a proposal if each note is live, not protected and still at the version in `seen`, and the
    * merge's path is free or held by one of its notes. The same kind for the same notes is added
-   * once. A new merged body replaces the old row.
+   * once. A new merged body replaces the old row. A dismissed row stops it for good.
    */
   propose(p: Proposal, seen: Map<string, number>): Promise<boolean>
-  /** Brings a note out of Trash to its own place, as a later write. Refused while another note holds that place. */
+  /** The proposals that wait for a tap, the oldest first. */
+  proposals(): Promise<Proposal[]>
+  /**
+   * Carries out a proposal, in one transaction that re-reads each note. `Proposal` has no versions,
+   * so this is the only guard. A refusal is a plain line for Mikael, and no note changes.
+   * A merge: the note at the path carries on, or else the first note. It takes the merged text and
+   * every old path and tag. Its description stays. The others go to Trash. Its History gets a row
+   * with the words of each of them, so both originals can come back.
+   * After this, or after a refusal, the row is gone. So is each other row that names one of these
+   * notes, since it was made for text that has changed.
+   */
+  applyProposal(id: string): Promise<Result>
+  /** Mikael said no. The row stays as a mark, off the list. A row that has gone is no error. */
+  dismissProposal(id: string): Promise<void>
+  /**
+   * Brings a note out of Trash to its own place, as a later write. Refused while another note holds
+   * that place, unless that note took it in a merge of this one: then the path comes back here.
+   */
   restore(id: string, by: Writer): Promise<Result>
   /** Puts back the words of an old revision as a new write. The path and the protection stay as they are. */
   restoreRevision(revisionId: string, expectedVersion: number, by: Writer): Promise<Result>
@@ -120,6 +140,9 @@ export interface NoteStore {
 
 /** Mikael, acting in the app. */
 export const YOU: Writer = { writer: 'you', messageId: null, callId: null }
+
+/** What Mikael's tap lets through. The words are the tidy model's, so History names it. */
+const TIDY: Writer = { writer: 'tidy', messageId: null, callId: null }
 
 /** The ref that finds a note you hold, on any shelf. `chat`: what 'chat/' means in a move of a shared note. */
 export const refOf = (n: Note, chat?: string): NoteRef => ({
@@ -162,8 +185,11 @@ function bump(prev: Note, patch: Partial<Note>): Note {
   return { ...next, bodyHash: hashText(next.body) }
 }
 
+/** What a revision can say about itself, beyond the write. */
+type RevisionMark = Pick<NoteRevision, 'undoes' | 'mergedFrom' | 'merged'>
+
 /** Stores a note and its revision. Call inside `rw`. */
-async function commit(before: Note | null, next: Note, by: Writer, undoes?: string): Promise<Note> {
+async function commit(before: Note | null, next: Note, by: Writer, mark: RevisionMark = {}): Promise<Note> {
   await db.notes.put(next)
   await db.noteRevisions.add({
     id: newId(),
@@ -176,7 +202,7 @@ async function commit(before: Note | null, next: Note, by: Writer, undoes?: stri
     callId: by.callId,
     runId: by.runId ?? null,
     at: next.updatedAt,
-    ...(undoes ? { undoes } : {}),
+    ...mark,
   })
   return next
 }
@@ -278,11 +304,11 @@ async function undo(rev: NoteRevision, by: Writer): Promise<boolean> {
   if (!cur) return false
   const next = bump(cur, rev.before ?? { deletedAt: Date.now() })
   if (next.deletedAt !== null) {
-    await commit(cur, next, by, rev.id)
+    await commit(cur, next, by, { undoes: rev.id })
     return true
   }
   if (await taken(next.id, next.shelf, next.path, next.shelf)) return false
-  await commit(cur, await atPlace({ ...next, aliases: await freeAliases(next) }), by, rev.id)
+  await commit(cur, await atPlace({ ...next, aliases: await freeAliases(next) }), by, { undoes: rev.id })
   return true
 }
 
@@ -331,7 +357,7 @@ async function takeBack(rev: NoteRevision, by: Writer): Promise<{ changed: boole
 
   if (Object.keys(patch).length === 0) return { changed: false, kept }
   const next = bump(cur, patch)
-  await commit(cur, back ? await atPlace({ ...next, aliases: await freeAliases(next) }) : next, by, rev.id)
+  await commit(cur, back ? await atPlace({ ...next, aliases: await freeAliases(next) }) : next, by, { undoes: rev.id })
   return { changed: true, kept }
 }
 
@@ -375,6 +401,43 @@ function snippet(note: Note, terms: string[]): string {
   // A cut can land inside an emoji, so a lone half at either end goes.
   const part = note.body.slice(from, at + SNIPPET_SIDE).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '').replace(/\s+/g, ' ').trim()
   return `${from > 0 ? '…' : ''}${part}${at + SNIPPET_SIDE < note.body.length ? '…' : ''}`
+}
+
+const CHANGED = 'This one changed.'
+
+/** Where a merge of these notes can land: a free place, or one that a note among them holds. Null: nowhere. */
+async function landing(ids: string[], path: string, conversationId: string): Promise<{ shelf: string; path: string; holder?: Note } | null> {
+  const at = shelfOf(path, conversationId)
+  if (!at) return null
+  const holder = await find({ path, conversationId })
+  if ((holder && !ids.includes(holder.id)) || (await oldPathHolder(ids, at.shelf, at.path))) return null
+  return { ...at, holder }
+}
+
+/** Why a proposal can't apply to these notes now. A refused row was made for a text that is gone. */
+function noteProblem(rows: (Note | undefined)[]): string | null {
+  for (const n of rows) {
+    if (!n) return `${CHANGED} A note is gone.`
+    if (n.deletedAt !== null) return `${CHANGED} ${noteName(n.path)} is in Trash.`
+    if (n.protected) return `${CHANGED} ${noteName(n.path)} is now protected.`
+  }
+  return null
+}
+
+/** Brings the notes into one. `keep` carries on. Call inside a transaction on notes and revisions. */
+async function mergeNotes(body: string, sources: Note[], keep: Note, at: { shelf: string; path: string }): Promise<Note> {
+  const others = sources.filter((n) => n.id !== keep.id)
+  let cur = keep
+  for (const n of others) {
+    cur = await commit(cur, bump(cur, { body: n.body, description: n.description, tags: n.tags }), TIDY, { mergedFrom: { id: n.id, path: n.path } })
+    await commit(n, bump(n, { deletedAt: Date.now() }), TIDY)
+  }
+  const here = lower(place(at))
+  const old = new Map(sources.flatMap((n) => [...n.aliases, place(n)]).map((a) => [lower(a), a]))
+  old.delete(here)
+  const tags = [...new Set(sources.flatMap((n) => n.tags))]
+  const next = bump(cur, { shelf: at.shelf, path: at.path, body, description: keep.description, tags, aliases: [...old.values()] })
+  return commit(cur, await atPlace(next), TIDY, { merged: true })
 }
 
 /** The tool result for a write that already ran. It comes from the revision (Ruling P5). */
@@ -558,6 +621,11 @@ export const notes: NoteStore = {
 
   revisions: history,
 
+  async runCount(runId) {
+    const rows = await db.noteRevisions.where('runId').equals(runId).toArray()
+    return new Set(rows.map((r) => r.noteId)).size
+  },
+
   async revert(revisionId, by) {
     return rw(async () => {
       const rev = await db.noteRevisions.get(revisionId)
@@ -586,19 +654,57 @@ export const notes: NoteStore = {
     return db.transaction('rw', db.notes, db.proposals, async () => {
       const rows = await db.notes.bulkGet(p.noteIds)
       if (rows.some((n) => !n || n.deletedAt !== null || n.protected || n.version !== seen.get(n.id))) return false
-      if (p.path !== undefined) {
-        const conversationId = (rows[0] as Note).shelf
-        const holder = await find({ path: p.path, conversationId })
-        const at = shelfOf(p.path, conversationId)
-        if (!at || (holder && !p.noteIds.includes(holder.id)) || (await oldPathHolder(p.noteIds, at.shelf, at.path))) return false
-      }
+      if (p.path !== undefined && !(await landing(p.noteIds, p.path, (rows[0] as Note).shelf))) return false
       const wanted = [...p.noteIds].sort()
       const same = await db.proposals.filter((o) => o.kind === p.kind && sameList([...o.noteIds].sort(), wanted)).toArray()
-      if (same.some((o) => o.mergedBody === p.mergedBody)) return false
+      if (same.some((o) => o.dismissedAt !== undefined || o.mergedBody === p.mergedBody)) return false
       // A note changed, so the old row can no longer apply. The new one takes its place.
       await db.proposals.bulkDelete(same.map((o) => o.id))
       await db.proposals.add(p)
       return true
+    })
+  },
+
+  proposals: () => db.proposals.orderBy('createdAt').filter((p) => p.dismissedAt === undefined).toArray(),
+
+  async applyProposal(id) {
+    return db.transaction('rw', db.notes, db.noteRevisions, db.proposals, async () => {
+      const p = await db.proposals.get(id)
+      if (!p || p.dismissedAt !== undefined) return refuse(CHANGED)
+      const rows = await db.notes.bulkGet(p.noteIds)
+      const said = async (line: string): Promise<Result> => {
+        await db.proposals.delete(id)
+        return refuse(line)
+      }
+      const problem = noteProblem(rows)
+      if (problem) return said(problem)
+      const sources = rows as Note[]
+
+      let done = sources[0]
+      if (p.kind === 'merge') {
+        const { shelf } = done
+        const body = p.mergedBody ?? ''
+        if (sources.some((n) => n.shelf !== shelf)) return said(`${CHANGED} The notes are on different shelves now.`)
+        const at = await landing(p.noteIds, p.path ?? '', shelf)
+        if (!at) return said(`${CHANGED} ${p.path} is taken.`)
+        // A path can name another shelf than the one the notes moved to.
+        if (at.shelf !== shelf) return said(`${CHANGED} The path is on another shelf now.`)
+        if (!holdsEveryLine(body, sources.map((n) => n.body))) return said(`${CHANGED} A note has new text.`)
+        done = await mergeNotes(body, sources, at.holder ?? done, at)
+      } else {
+        for (const n of sources) await commit(n, bump(n, { deletedAt: Date.now() }), TIDY)
+      }
+      await db.proposals.filter((o) => o.dismissedAt === undefined && o.noteIds.some((n) => p.noteIds.includes(n))).delete()
+      return { ok: done }
+    })
+  },
+
+  async dismissProposal(id) {
+    await db.transaction('rw', db.proposals, async () => {
+      const p = await db.proposals.get(id)
+      if (!p || p.dismissedAt !== undefined) return
+      const { kind, createdAt } = p
+      await db.proposals.put({ id, kind, noteIds: [...p.noteIds].sort(), reason: '', createdAt, dismissedAt: Date.now() })
     })
   },
 
@@ -608,7 +714,12 @@ export const notes: NoteStore = {
       if (!n) return refuse(GONE)
       if (n.deletedAt === null) return refuse('Error: This note is not in Trash.')
       const holder = await locate(n.shelf, n.path, n.shelf)
-      if (holder) return refuse(`Error: ${shownPath(holder)} holds this path now. Move that note, then restore this one.`)
+      if (holder) {
+        const merged = place(holder) !== place(n) && (await history(holder.id)).some((r) => r.mergedFrom?.id === n.id)
+        if (!merged) return refuse(`Error: ${shownPath(holder)} holds this path now. Move that note, then restore this one.`)
+        const mine = lower(place(n))
+        await commit(holder, bump(holder, { aliases: holder.aliases.filter((a) => lower(a) !== mine) }), by)
+      }
       const next = bump(n, { deletedAt: null })
       return { ok: await commit(n, await atPlace({ ...next, aliases: await freeAliases(next) }), by) }
     })

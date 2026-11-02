@@ -188,12 +188,17 @@ export interface NoteRevision {
   runId: string | null
   /** This row is an undo: the id of the revision it took back. */
   undoes?: string
+  /** This row keeps the words of a note that merged into this one, with its id and its path then. */
+  mergedFrom?: { id: string; path: string }
+  /** This row is the merged text. */
+  merged?: true
   at: number
 }
 
 /**
  * A change that waits for Mikael's tap. `path`: on a merge, where the merged note goes, in the form
- * a tool writes it. The shelf is the one its notes are on.
+ * a tool writes it. The shelf is the one its notes are on. A dismissed row is only a mark, with
+ * sorted ids and no text: it stops the same kind for the same notes from coming back.
  */
 export interface Proposal {
   id: string
@@ -203,6 +208,11 @@ export interface Proposal {
   path?: string
   reason: string
   createdAt: number
+  /**
+   * Mikael said no. It stays a no when the notes change later: he said these are not one thing, and
+   * an edit rarely changes that. Else a note that a model keeps writing would bring the card back.
+   */
+  dismissedAt?: number
 }
 
 export interface Summary {
@@ -232,8 +242,11 @@ export interface Settings {
   tidying: boolean
   /** When a tidy run last started. Null: never. */
   lastTidyAt: number | null
-  /** The last run that changed a note, for the "Tidied 3 notes" line. Null: none yet. */
-  lastTidyRun: { runId: string; count: number } | null
+  /**
+   * The last run that changed a note, for the "Tidied 3 notes" line. Null: none yet, or undone.
+   * `count` stays 0 until the run ends. `shown`: the line has shown, so it doesn't show again.
+   */
+  lastTidyRun: { runId: string; count: number; shown?: true } | null
   summaryModel: string
   tidyModel: string
   /** Cost of work the user did not ask for in a message: summaries and tidy runs. */

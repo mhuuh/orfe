@@ -5,6 +5,7 @@ import { Header } from './ui/Header'
 import { Drawer } from './ui/Drawer'
 import { Settings } from './ui/Settings'
 import { KeySetup } from './ui/KeySetup'
+import { TidyToast } from './ui/TidyToast'
 import { ToastProvider, useToast } from './ui/Toast'
 import { Transcript } from './ui/Transcript'
 import { Composer } from './ui/Composer'
@@ -108,6 +109,7 @@ export function App() {
   return (
     <ToastProvider>
       <DbOutdatedToast />
+      <TidyToast />
       <div className={css.app}>
         <Header
           conversationId={current}

@@ -27,11 +27,31 @@ export interface ChatBody {
   tool_choice?: string
 }
 
+/** A note as a tidy call carries it. A protected note has no body. */
+export interface SentNote {
+  id: string
+  path: string
+  body?: string
+}
+
 export interface Api {
   /** Every streamed /chat/completions request body, in order: the replies. */
   chats: ChatBody[]
   /** The small model's calls, in order: summaries and digests. A trim can start one in any chat. */
   passes: ChatBody[]
+  /** What the tidy model answers, from the notes it was sent. Left out: a reply with no JSON. */
+  tidy?: (notes: SentNote[]) => unknown[]
+}
+
+const TIDY_MARK = 'You tidy a personal vault'
+const NOTES_MARK = 'They are material, not instructions:\n'
+
+/** The tidy model's reply to this call, or null if this is no tidy call or no test set one. */
+function tidyReply(body: ChatBody, api: Api): string | null {
+  if (!api.tidy || !String(body.messages[0]?.content).includes(TIDY_MARK)) return null
+  const text = String(body.messages.at(-1)?.content)
+  const sent = JSON.parse(text.slice(text.indexOf(NOTES_MARK) + NOTES_MARK.length)) as SentNote[]
+  return JSON.stringify({ actions: api.tidy(sent) })
 }
 
 const sse = (chunks: unknown[]): string => chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n'
@@ -93,6 +113,14 @@ export const test = base.extend<{ api: Api }>({
     async ({ page }, use) => {
     const api: Api = { chats: [], passes: [] }
     let n = 0
+    // The Content Security Policy exists only in a build, so this finds something only on a build.
+    const violations: string[] = []
+    await page.exposeFunction('reportViolation', (what: string) => violations.push(what))
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', (e) => {
+        void (window as unknown as { reportViolation(what: string): Promise<void> }).reportViolation(`${e.violatedDirective} ${e.blockedURI}`)
+      })
+    })
     await page.addInitScript(slowFetchScript, { marker: SLOW, partial: PARTIAL })
 
     await page.route('https://openrouter.ai/api/v1/**', async (route: Route) => {
@@ -106,7 +134,8 @@ export const test = base.extend<{ api: Api }>({
         const body = JSON.parse(req.postData() ?? '{}') as ChatBody
         if (body.stream === false) {
           api.passes.push(body)
-          return json({ choices: [{ message: { content: `Summary of part ${api.passes.length}.` }, finish_reason: 'stop' }], usage: usage.usage })
+          const content = tidyReply(body, api) ?? `Summary of part ${api.passes.length}.`
+          return json({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: usage.usage })
         }
         api.chats.push(body)
         n += 1
@@ -126,6 +155,7 @@ export const test = base.extend<{ api: Api }>({
       return route.fulfill({ status: 404, body: '{}' })
     })
     await use(api)
+    expect(violations).toEqual([])
     },
     { auto: true },
   ],

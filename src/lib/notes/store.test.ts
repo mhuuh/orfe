@@ -1273,3 +1273,306 @@ describe('propose', () => {
     expect(await db.proposals.toArray()).toEqual([fresh])
   })
 })
+
+describe('applying a proposal', () => {
+  const POEM = 'Line one\nLine two\n\nLine three'
+  const COPY = 'Line three\nNext note'
+  const MERGED = `${POEM}\nNext note`
+
+  let seq = 0
+  const row = (over: Partial<Proposal> & Pick<Proposal, 'kind' | 'noteIds'>): Proposal => ({ id: `p${++seq}`, reason: 'Why', createdAt: seq, ...over })
+
+  /** Adds a row that names the notes as they stand now. */
+  async function propose(p: Proposal): Promise<Proposal> {
+    const rows = await Promise.all(p.noteIds.map((id) => notes.get(id)))
+    expect(await notes.propose(p, new Map(rows.map((n) => [n?.id as string, n?.version as number])))).toBe(true)
+    return p
+  }
+
+  const merge = (a: Note, b: Note, path = 'shared/merged', mergedBody = MERGED): Promise<Proposal> =>
+    propose(row({ kind: 'merge', noteIds: [a.id, b.id], mergedBody, path }))
+
+  async function pair(): Promise<[Note, Note]> {
+    const a = await create(shared('a'), POEM)
+    const b = await create(shared('b'), COPY)
+    return [a, b]
+  }
+
+  const fresh = async (id: string): Promise<Note> => (await notes.get(id)) as Note
+
+  /** A refusal changes no note, and the row leaves the list. */
+  async function refusedCleanly(p: Proposal, ...seen: Note[]): Promise<string> {
+    const r = refusal(await notes.applyProposal(p.id))
+    expect(r).toMatch(/^This one changed\./)
+    for (const n of seen) expect(await fresh(n.id)).toEqual(n)
+    expect((await notes.proposals()).map((x) => x.id)).not.toContain(p.id)
+    return r
+  }
+
+  it('the merged note holds the text, and both notes old paths and tags', async () => {
+    const a = okNote(await notes.write(shared('a'), body(POEM, { description: 'First line', tags: ['x', 'y'] }), model()))
+    const b0 = okNote(await notes.write(shared('b'), body(COPY, { description: 'Second line', tags: ['y', 'z'] }), model()))
+    const b = okNote(await notes.move(refOf(b0), 'shared/b-moved', YOU))
+    const p = await merge(a, b)
+
+    const out = okNote(await notes.applyProposal(p.id))
+    expect(out.id).toBe(a.id)
+    expect(out).toMatchObject({ shelf: 'shared', path: 'merged', body: MERGED, description: 'First line', tags: ['x', 'y', 'z'], deletedAt: null })
+    expect([...out.aliases].sort()).toEqual(['shared/a', 'shared/b', 'shared/b-moved'])
+    for (const old of ['a', 'b', 'b-moved', 'merged']) expect((await notes.read(shared(old)))?.id).toBe(a.id)
+
+    expect((await fresh(b.id)).deletedAt).not.toBeNull()
+    expect((await notes.trash()).map((n) => n.id)).toEqual([b.id])
+    expect(await notes.proposals()).toEqual([])
+  })
+
+  it('History holds both originals, and either can come back', async () => {
+    const [a, b] = await pair()
+    const out = okNote(await notes.applyProposal((await merge(a, b)).id))
+    const revs = await notes.revisions(a.id)
+    expect(revs.map((r) => r.after?.body)).toEqual([POEM, COPY, MERGED])
+    expect(revs[1].mergedFrom).toEqual({ id: b.id, path: 'b' })
+    expect(revs[2]).toMatchObject({ merged: true, writer: 'tidy' })
+
+    okNote(await notes.restoreRevision(revs[1].id, out.version, YOU))
+    expect((await fresh(a.id)).body).toBe(COPY)
+    okNote(await notes.restoreRevision(revs[0].id, (await fresh(a.id)).version, YOU))
+    expect((await fresh(a.id)).body).toBe(POEM)
+  })
+
+  it('the note at the path carries on, whichever place it has in the list', async () => {
+    const [a, b] = await pair()
+    const out = okNote(await notes.applyProposal((await merge(a, b, 'shared/b')).id))
+    expect(out).toMatchObject({ id: b.id, path: 'b', body: MERGED })
+    expect(out.aliases).toEqual(['shared/a'])
+    expect((await fresh(a.id)).deletedAt).not.toBeNull()
+  })
+
+  it('reads a chat path with the shelf of the notes', async () => {
+    const a = await create(chat('a'), POEM)
+    const b = await create(chat('b'), COPY)
+    const out = okNote(await notes.applyProposal((await merge(a, b, 'chat/merged')).id))
+    expect(out).toMatchObject({ shelf: CHAT, path: 'merged' })
+    expect(await notes.read(chat('b'))).toMatchObject({ id: a.id })
+  })
+
+  it('a source in Trash can come back to its own path', async () => {
+    const [a, b] = await pair()
+    await notes.applyProposal((await merge(a, b)).id)
+    const back = okNote(await notes.restore(b.id, YOU))
+    expect(back).toMatchObject({ path: 'b', body: COPY, deletedAt: null })
+    expect((await notes.read(shared('b')))?.id).toBe(b.id)
+    expect((await fresh(a.id)).aliases).toEqual(['shared/a'])
+  })
+
+  it('an old path of another note still stops a restore', async () => {
+    const a = await create(shared('a'), 'x')
+    okNote(await notes.remove(refOf(a), YOU))
+    const other = await create(shared('other'), 'y')
+    okNote(await notes.move(refOf(other), 'shared/a', YOU))
+    okNote(await notes.move(refOf(await fresh(other.id)), 'shared/c', YOU))
+    expect(refusal(await notes.restore(a.id, YOU))).toMatch(/holds this path now/)
+  })
+
+  it('a row that has gone is a clean refusal', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    okNote(await notes.applyProposal(p.id))
+    expect(refusal(await notes.applyProposal(p.id))).toBe('This one changed.')
+    expect(refusal(await notes.applyProposal('no-such-row'))).toBe('This one changed.')
+  })
+
+  it('refuses a note that has gone, and leaves the other alone', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    await db.notes.delete(b.id)
+    expect(await refusedCleanly(p, a)).toContain('gone')
+  })
+
+  it('refuses a note in Trash', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    okNote(await notes.remove(refOf(b), YOU))
+    expect(await refusedCleanly(p, a, await fresh(b.id))).toContain('B is in Trash')
+  })
+
+  it('refuses a note that is now protected', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    okNote(await notes.setProtected(b.id, true, YOU))
+    expect(await refusedCleanly(p, a, await fresh(b.id))).toContain('B is now protected')
+  })
+
+  it('refuses a path that is now taken, as a path or an old path', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    const other = await create(shared('merged'), 'Someone else')
+    expect(await refusedCleanly(p, a, b)).toContain('shared/merged is taken')
+
+    const q = await merge(a, b, 'shared/free')
+    okNote(await notes.move(refOf(other), 'shared/free', YOU))
+    okNote(await notes.move(refOf(await fresh(other.id)), 'shared/elsewhere', YOU))
+    expect(await refusedCleanly(q, a, b)).toContain('shared/free is taken')
+  })
+
+  it('refuses an old path that a note in another chat keeps', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b, 'shared/free')
+    const other = await create(shared('free'), 'Someone else')
+    okNote(await notes.move(refOf(other, 'c2'), 'chat/gone', YOU))
+    expect(await refusedCleanly(p, a, b)).toContain('taken')
+  })
+
+  it('refuses when a line check on the current text fails', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    const edited = okNote(await notes.edit(refOf(a), { oldText: 'Line two', newText: 'Line 2', expectedVersion: a.version }, YOU))
+    expect(await refusedCleanly(p, edited, b)).toContain('new text')
+  })
+
+  it('refuses notes that are now on different shelves', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    const moved = okNote(await notes.move(refOf(b, CHAT), 'chat/b', YOU))
+    expect(await refusedCleanly(p, a, moved)).toContain('different shelves')
+  })
+
+  it('refuses to lift chat notes to a shared path', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    const movedA = okNote(await notes.move(refOf(a, CHAT), 'chat/a', YOU))
+    const movedB = okNote(await notes.move(refOf(b, CHAT), 'chat/b', YOU))
+    expect(await refusedCleanly(p, movedA, movedB)).toContain('path')
+  })
+
+  it('a failed write leaves no part of a merge', async () => {
+    const [a, b] = await pair()
+    const p = await merge(a, b)
+    db.noteRevisions.hook('creating', function fail() {
+      db.noteRevisions.hook('creating').unsubscribe(fail)
+      throw new Error('disk full')
+    })
+    await expect(notes.applyProposal(p.id)).rejects.toThrow()
+    expect(await fresh(a.id)).toEqual(a)
+    expect(await fresh(b.id)).toEqual(b)
+    expect((await notes.proposals()).map((x) => x.id)).toEqual([p.id])
+  })
+
+  it('two merges to one path: the second refuses and leaves', async () => {
+    const [a, b] = await pair()
+    const c = await create(shared('c'), 'C')
+    const d = await create(shared('d'), 'D')
+    const first = await merge(a, b)
+    const second = await merge(c, d, 'shared/merged', 'C\nD')
+    okNote(await notes.applyProposal(first.id))
+    expect(await refusedCleanly(second, c, d)).toContain('taken')
+    expect(await notes.proposals()).toEqual([])
+  })
+
+  it('a note in two rows: applying one takes the other out too', async () => {
+    const [a, b] = await pair()
+    const m = await merge(a, b)
+    const gone = await propose(row({ kind: 'delete', noteIds: [b.id] }))
+    const kept = await propose(row({ kind: 'delete', noteIds: [a.id] }))
+    okNote(await notes.applyProposal(m.id))
+    expect(await notes.proposals()).toEqual([])
+    expect(refusal(await notes.applyProposal(gone.id))).toBe('This one changed.')
+    expect(refusal(await notes.applyProposal(kept.id))).toBe('This one changed.')
+    expect((await fresh(a.id)).deletedAt).toBeNull()
+  })
+
+  it('a delete goes to Trash and can be restored', async () => {
+    const [a, b] = await pair()
+    const p = await propose(row({ kind: 'delete', noteIds: [a.id, b.id] }))
+    okNote(await notes.applyProposal(p.id))
+    expect((await notes.trash()).map((n) => n.id).sort()).toEqual([a.id, b.id].sort())
+    expect(await notes.proposals()).toEqual([])
+    expect(okNote(await notes.restore(a.id, YOU)).body).toBe(POEM)
+  })
+
+  it('a delete refuses a protected note and a note in Trash', async () => {
+    const [a, b] = await pair()
+    const p = await propose(row({ kind: 'delete', noteIds: [a.id] }))
+    const q = await propose(row({ kind: 'delete', noteIds: [b.id] }))
+    okNote(await notes.setProtected(a.id, true, YOU))
+    okNote(await notes.remove(refOf(b), YOU))
+    expect(await refusedCleanly(p, await fresh(a.id))).toContain('protected')
+    expect(await refusedCleanly(q, await fresh(b.id))).toContain('Trash')
+  })
+})
+
+describe('dismissing a proposal', () => {
+  const versions = async (ids: string[]) => new Map((await db.notes.bulkGet(ids)).map((n) => [n?.id as string, n?.version as number]))
+
+  async function two(): Promise<Proposal> {
+    const a = await create(shared('a'), 'one')
+    const b = await create(shared('b'), 'two')
+    const p: Proposal = { id: 'p1', kind: 'merge', noteIds: [b.id, a.id], mergedBody: 'one\ntwo', path: 'shared/a', reason: 'Why', createdAt: 1 }
+    await notes.propose(p, await versions(p.noteIds))
+    return p
+  }
+
+  it('takes the row off the list and changes no note', async () => {
+    const p = await two()
+    const before = await db.notes.toArray()
+    await notes.dismissProposal(p.id)
+    expect(await notes.proposals()).toEqual([])
+    expect(await db.notes.toArray()).toEqual(before)
+    expect(await notes.revisions(p.noteIds[0])).toHaveLength(1)
+  })
+
+  it('keeps only the mark: kind and sorted ids', async () => {
+    const p = await two()
+    await notes.dismissProposal(p.id)
+    const mark = await db.proposals.get(p.id)
+    expect(mark).toMatchObject({ kind: 'merge', noteIds: [...p.noteIds].sort() })
+    expect(mark?.mergedBody).toBeUndefined()
+    expect(mark?.path).toBeUndefined()
+    expect(mark?.dismissedAt).toBeGreaterThan(0)
+  })
+
+  it('the same kind for the same notes does not come back, in any order', async () => {
+    const p = await two()
+    await notes.dismissProposal(p.id)
+    const again: Proposal = { ...p, id: 'p2', noteIds: [...p.noteIds].reverse(), mergedBody: 'two\none' }
+    expect(await notes.propose(again, await versions(again.noteIds))).toBe(false)
+    expect(await notes.proposals()).toEqual([])
+  })
+
+  it('stays dismissed when the notes change later', async () => {
+    const p = await two()
+    await notes.dismissProposal(p.id)
+    const a = (await notes.read(shared('a'))) as Note
+    okNote(await notes.edit(refOf(a), { newText: 'three', expectedVersion: a.version }, YOU))
+    const again: Proposal = { ...p, id: 'p2', mergedBody: 'one\nthree\ntwo' }
+    expect(await notes.propose(again, await versions(p.noteIds))).toBe(false)
+  })
+
+  it('leaves other questions about those notes open', async () => {
+    const p = await two()
+    await notes.dismissProposal(p.id)
+    const del: Proposal = { id: 'p3', kind: 'delete', noteIds: [p.noteIds[0]], reason: 'Why', createdAt: 2 }
+    expect(await notes.propose(del, await versions(del.noteIds))).toBe(true)
+  })
+
+  it('a mark can not apply, and a row that has gone is no error', async () => {
+    const p = await two()
+    await notes.dismissProposal(p.id)
+    await notes.dismissProposal(p.id)
+    await notes.dismissProposal('no-such-row')
+    expect(refusal(await notes.applyProposal(p.id))).toBe('This one changed.')
+  })
+})
+
+describe('the size of a run', () => {
+  it('counts the notes a run wrote, once each', async () => {
+    const a = await create(shared('a'), 'x')
+    const b = await create(shared('b'), 'y')
+    const tidy: Writer = { writer: 'tidy', messageId: null, callId: null, runId: 'r1' }
+    const moved = okNote(await notes.move(refOf(a), 'shared/c', tidy))
+    okNote(await notes.edit(refOf(moved), { tags: ['t'], expectedVersion: moved.version }, tidy))
+    okNote(await notes.edit(refOf(b), { tags: ['t'], expectedVersion: b.version }, tidy))
+    expect(await notes.runCount('r1')).toBe(2)
+    expect(await notes.runCount('none')).toBe(0)
+  })
+})

@@ -1,0 +1,138 @@
+/* The mockup's To review phone: a full page on bg, margins 20. */
+.page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.head {
+  composes: head from './NoteSheet.module.css';
+}
+.back {
+  composes: back from './NoteSheet.module.css';
+}
+.title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.content {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s2) 20px var(--s7);
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  margin-bottom: var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.ask {
+  overflow-wrap: anywhere;
+}
+.why {
+  margin: var(--s1) 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+.mono {
+  margin-top: var(--s1);
+  font: 400 11px/16px var(--font-mono);
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+.btn,
+.go {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 var(--s3);
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 13px/20px var(--font-ui);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.go {
+  background: var(--ink);
+  color: var(--bg);
+}
+.btn:disabled,
+.go:disabled {
+  background: var(--surface);
+  color: var(--faint);
+  cursor: default;
+}
+.btn::after,
+.go::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+/* See diff. Line by line it is what goes where, per note. */
+.diff {
+  margin-top: var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+.source {
+  margin-bottom: var(--s3);
+}
+.name {
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+/* A quoted line of a note: the same mono, with the rule of an open tool line. */
+.lines {
+  margin: var(--s1) 0 0;
+  padding: 0 0 0 var(--s3);
+  border-left: 1px solid var(--line);
+  list-style: none;
+  font: 400 11px/16px var(--font-mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.body {
+  composes: body from './NoteSheet.module.css';
+  margin-top: var(--s2);
+}
+
+.done {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-top: var(--s4);
+  font: 400 11px/16px var(--font-mono);
+  color: var(--mute);
+}
+.undo {
+  composes: restore from './Vault.module.css';
+}
+
+.btn:focus-visible,
+.go:focus-visible,
+.undo:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}

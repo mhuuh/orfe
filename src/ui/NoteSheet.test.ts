@@ -20,6 +20,16 @@ const dom = (html: string): HTMLElement => {
   return el
 }
 
+describe('revisionWord on a merge', () => {
+  it('names the note that a row keeps the words of', () => {
+    expect(revisionWord(rev(note(), note(), { mergedFrom: { id: 'b', path: 'lists/port-vell' } }))).toBe('from Port vell')
+  })
+
+  it('calls the merged text merged, even if it moved', () => {
+    expect(revisionWord(rev(note(), note({ path: 'b' }), { merged: true }))).toBe('merged')
+  })
+})
+
 describe('crumb', () => {
   it('shows the shelf and folders, not the note itself', () => {
     expect(crumb(note({ path: 'lists/insects' }))).toBe('shared / lists')

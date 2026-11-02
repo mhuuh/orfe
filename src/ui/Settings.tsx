@@ -4,11 +4,12 @@ import { storage } from '../lib/storage'
 import { fetchKeyInfo } from '../lib/openrouter'
 import { chooseDefaultSummaryModel, summaryProblem } from '../lib/abilities/compaction'
 import { exportBackup, importBackup, requestPersist, shareBackup } from '../lib/backup'
+import { stopTidy } from '../lib/tidy/run'
 import type { Settings as SettingsT } from '../lib/types'
 import { Sheet } from './Sheet'
 import { KeySetup } from './KeySetup'
 import { ModelSheet } from './ModelSheet'
-import { ContextFields, SwitchRow } from './ChatSettings'
+import { compact, ContextFields, SwitchRow } from './ChatSettings'
 import { useCatalog } from './useCatalog'
 import css from './Settings.module.css'
 
@@ -18,6 +19,7 @@ const THEMES: SettingsT['themeMode'][] = ['system', 'light', 'dark']
 
 const mask = (key: string) => `${key.slice(0, 6)}…${key.slice(-4)}`
 const money = (n: number | null) => (n === null ? 'no limit' : `$${n.toFixed(2)}`)
+const MODEL_TITLES = { defaultModel: 'Default model', summaryModel: 'Summary model', tidyModel: 'Tidy model' }
 
 export function Settings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useLiveQuery(() => storage.getSettings(), [])
@@ -25,7 +27,7 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
   const [infoError, setInfoError] = useState(false)
   const [changing, setChanging] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
-  const [picking, setPicking] = useState<'defaultModel' | 'summaryModel' | null>(null)
+  const [picking, setPicking] = useState<keyof typeof MODEL_TITLES | null>(null)
   const { models } = useCatalog()
   const [persisted, setPersisted] = useState<boolean | null>(null)
   const [backupMsg, setBackupMsg] = useState('')
@@ -83,6 +85,11 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
   }, [open])
 
   if (!settings) return null
+
+  const setTidying = (on: boolean) => {
+    void storage.setSettings({ tidying: on })
+    if (!on) stopTidy()
+  }
 
   return (
     <>
@@ -180,6 +187,27 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
           </section>
 
           <section className={css.group}>
+            <h3 className={css.label}>Vault</h3>
+            <SwitchRow
+              id="tidying"
+              label="Tidying"
+              hint="Sorts your notes while the app is idle, at most once a day."
+              checked={settings.tidying}
+              onToggle={() => setTidying(!settings.tidying)}
+            />
+            <div className={css.row}>
+              <span className={css.mono}>{settings.tidyModel}</span>
+              <button className={css.pill} aria-label="Change tidy model" onClick={() => setPicking('tidyModel')}>
+                Change
+              </button>
+            </div>
+            <div className={css.meta}>Tidy model. A strong model does this best.</div>
+            <div className={css.meta}>
+              Vault usage ${settings.vaultUsage.cost.toFixed(4)} · {compact(settings.vaultUsage.promptTokens)} in · {compact(settings.vaultUsage.completionTokens)} out
+            </div>
+          </section>
+
+          <section className={css.group}>
             <h3 className={css.label}>Context</h3>
             <ContextFields
               value={settings.context}
@@ -261,12 +289,12 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
       </Sheet>
       <ModelSheet
         open={picking !== null}
-        title={picking === 'summaryModel' ? 'Summary model' : 'Default model'}
+        title={MODEL_TITLES[picking ?? 'defaultModel']}
         current={settings[picking ?? 'defaultModel']}
         onClose={() => setPicking(null)}
         onPick={(m) => {
           if (picking === 'summaryModel') void chooseDefaultSummaryModel(m.id)
-          else void storage.setSettings({ defaultModel: m.id })
+          else void storage.setSettings({ [picking ?? 'defaultModel']: m.id })
           setPicking(null)
         }}
       />

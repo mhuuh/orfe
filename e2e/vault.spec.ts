@@ -1,4 +1,4 @@
-import { TOOLCALL, expect, send, signIn, test } from './fixtures'
+import { TOOLCALL, expect, send, signIn, test, type Api, type ChatBody, type SentNote } from './fixtures'
 import type { Locator, Page } from '@playwright/test'
 import type { Result, Writer } from '../src/lib/notes/store'
 
@@ -472,4 +472,264 @@ test('search waits for a pause, and a query scans the notes once', async ({ page
   await expect(vault.getByRole('button', { name: /^Harbour/ })).toContainText('Boats at dawn.')
   const calls = await page.evaluate(() => (window as unknown as { calls: { all: number; search: number } }).calls)
   expect(calls).toEqual({ all: 0, search: 1 })
+})
+
+const idOf = (sent: SentNote[], path: string): string => {
+  const found = sent.find((n) => n.path === path)
+  if (!found) throw new Error(`${path} was not sent`)
+  return found.id
+}
+
+/** The model writes one note, and the reply numbered `reply` ends. */
+async function modelWritesNote(page: Page, reply: number, note: Record<string, unknown>): Promise<void> {
+  await send(page, `${TOOLCALL}:notes_write:${JSON.stringify(note)}`)
+  await expect(page.getByText(new RegExp(`^Reply ${reply} `))).toBeVisible()
+}
+
+/** Two notes on near-identical paths that share a line. The second write wakes a tidy run, which answers with `api.tidy`. */
+async function nearCopies(page: Page, api: Api): Promise<void> {
+  await signIn(page)
+  await modelWritesNote(page, 2, { path: 'shared/harbour', description: 'The harbour', tags: ['town'], body: 'Boats at dawn.\n\nGulls.' })
+  await modelWritesNote(page, 4, { path: 'shared/harbours', description: 'Port life', tags: ['sea'], new: true, body: 'Gulls.\n\nNets.' })
+  await expect.poll(() => api.passes.length).toBe(1)
+}
+
+const mergeThem = (sent: SentNote[], extra: Record<string, unknown> = {}) => [
+  {
+    type: 'merge',
+    ids: [idOf(sent, 'shared/harbour'), idOf(sent, 'shared/harbours')],
+    path: 'shared/harbour',
+    body: 'Boats at dawn.\n\nGulls.\n\nNets.',
+    reason: 'Both describe the same place.',
+    ...extra,
+  },
+]
+
+const reviewRow = (vault: Locator) => vault.getByRole('button', { name: /to review/ })
+
+async function openReview(page: Page, vault: Locator): Promise<Locator> {
+  await reviewRow(vault).click()
+  return page.getByRole('dialog', { name: 'To review' })
+}
+
+const sharedShelf = (vault: Locator) => vault.getByRole('region', { name: 'Shared' })
+
+test('a merge proposal applies, and History holds both originals', async ({ page, api }) => {
+  api.tidy = (sent) => mergeThem(sent)
+  await nearCopies(page, api)
+  const vault = await openVault(page)
+  await expect(reviewRow(vault)).toHaveText(/1 to review/)
+  const review = await openReview(page, vault)
+
+  await expect(review.getByText('Merge two notes?')).toBeVisible()
+  await expect(review.getByText(/"Harbour" and "Harbours"\. Both describe the same place\./)).toBeVisible()
+  await review.getByRole('button', { name: 'See diff' }).click()
+  await expect(review.getByText('Stays at lines 1 to 3')).toBeVisible()
+  await expect(review.getByText('Moves to lines 3 to 5')).toBeVisible()
+  await expect(review.getByText('1 line stands once, with a note above:')).toBeVisible()
+
+  await review.getByRole('button', { name: 'Merge', exact: true }).click()
+  await expect(page.getByText('Merged into Harbour. History holds the originals.')).toBeVisible()
+  await expect(review.getByText('Nothing to review.')).toBeVisible()
+  await review.getByRole('button', { name: 'Back' }).click()
+  await expect(reviewRow(vault)).toHaveCount(0)
+
+  await expect(sharedShelf(vault).getByRole('button', { name: /^Harbours/ })).toHaveCount(0)
+  await vault.getByRole('button', { name: /^Trash/ }).click()
+  await expect(vault.getByRole('region', { name: 'Trash' }).getByRole('button', { name: /^Harbours/ })).toBeVisible()
+
+  const note = await openNote(page, sharedShelf(vault), /^Harbour/)
+  await expect(note.getByText('Nets.')).toBeVisible()
+  await note.getByRole('button', { name: 'History' }).click()
+  await expect(note.getByRole('listitem').filter({ hasText: 'Version 2' })).toContainText('from Harbours')
+  await note.getByRole('button', { name: 'Restore version 2' }).click()
+  await expect(note.getByText('Gulls.')).toBeVisible()
+  await expect(note.getByText('Boats at dawn.')).toHaveCount(0)
+
+  await note.getByRole('button', { name: 'History' }).click()
+  await note.getByRole('button', { name: 'Restore version 1' }).click()
+  await expect(note.getByText('Boats at dawn.')).toBeVisible()
+  await expect(note.getByText('Nets.')).toHaveCount(0)
+})
+
+test('Keep both removes the proposal and changes nothing', async ({ page, api }) => {
+  api.tidy = (sent) => mergeThem(sent)
+  await nearCopies(page, api)
+  const vault = await openVault(page)
+  const review = await openReview(page, vault)
+  await review.getByRole('button', { name: 'Keep both' }).click()
+  await expect(review.getByText('Nothing to review.')).toBeVisible()
+  await review.getByRole('button', { name: 'Back' }).click()
+  await expect(reviewRow(vault)).toHaveCount(0)
+
+  await expect(sharedShelf(vault).getByText('2 notes')).toBeVisible()
+  await expect(vault.getByRole('button', { name: /^Trash/ })).toBeDisabled()
+  const note = await openNote(page, sharedShelf(vault), /^Harbours/)
+  await expect(note.getByText('Boats at dawn.')).toHaveCount(0)
+  await expect(note.getByText('version 1')).toBeVisible()
+})
+
+test('the tidied toast undoes the whole run', async ({ page, api }) => {
+  api.tidy = (sent) => [
+    { type: 'move', id: idOf(sent, 'shared/harbours'), path: 'shared/port' },
+    { type: 'tag', id: idOf(sent, 'shared/harbour'), tags: ['place'] },
+  ]
+  await nearCopies(page, api)
+  await expect(page.getByText('Tidied 2 notes')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Put back 2 notes.')).toBeVisible()
+
+  const vault = await openVault(page)
+  await expect(sharedShelf(vault).getByRole('button', { name: /^Harbours/ })).toBeVisible()
+  await expect(sharedShelf(vault).getByRole('button', { name: /^Port/ })).toHaveCount(0)
+})
+
+test('the tidied toast shows once for a run, and the undo waits in To review', async ({ page, api }) => {
+  api.tidy = (sent) => [
+    { type: 'move', id: idOf(sent, 'shared/harbours'), path: 'shared/port' },
+    { type: 'delete', ids: [idOf(sent, 'shared/harbour')], reason: 'Says little.' },
+  ]
+  await nearCopies(page, api)
+  await expect(page.getByText('Tidied 1 note')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('Message')).toBeVisible()
+  const vault = await openVault(page)
+  const review = await openReview(page, vault)
+  await expect(review.getByText('Done on their own, with undo: 1 note.')).toBeVisible()
+  await expect(page.getByText('Tidied 1 note')).toHaveCount(0)
+
+  await review.getByRole('button', { name: 'Undo the tidy run' }).click()
+  await expect(page.getByText('Put back 1 note.')).toBeVisible()
+  await expect(review.getByText('Done on their own')).toHaveCount(0)
+  await review.getByRole('button', { name: 'Back' }).click()
+  await expect(sharedShelf(vault).getByRole('button', { name: /^Harbours/ })).toBeVisible()
+})
+
+test('the review row hides when the list is empty', async ({ page, api }) => {
+  await signIn(page)
+  await modelWrites(page)
+  let vault = await openVault(page)
+  await expect(reviewRow(vault)).toHaveCount(0)
+  await vault.getByRole('button', { name: 'Close' }).click()
+
+  api.tidy = (sent) => [{ type: 'delete', ids: [idOf(sent, 'shared/old-outline')], reason: 'A copy.' }]
+  await modelWritesNote(page, 4, { path: 'shared/old-outline', description: 'Old', body: 'Act one.' })
+  await modelWritesNote(page, 6, { path: 'shared/old-outlines', description: 'Plot', new: true, body: 'Intro.\nAct one.' })
+  await expect.poll(() => api.passes.length).toBe(1)
+
+  vault = await openVault(page)
+  await expect(reviewRow(vault)).toHaveText(/1 to review/)
+  await vault.getByLabel('Search notes').fill('act')
+  await expect(reviewRow(vault)).toHaveCount(0)
+  await vault.getByLabel('Search notes').fill('')
+
+  const review = await openReview(page, vault)
+  await expect(review.getByText('Delete a note?')).toBeVisible()
+  await expect(review.getByText('Held whole in "Old outlines".')).toBeVisible()
+  await review.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(review.getByText('Nothing to review.')).toBeVisible()
+
+  // Undo brings the note back from Trash, and the proposal stays gone.
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await review.getByRole('button', { name: 'Back' }).click()
+  await expect(sharedShelf(vault).getByRole('button', { name: /^Old outline/ })).toHaveCount(2)
+  await expect(reviewRow(vault)).toHaveCount(0)
+})
+
+test('the tidying switch stops runs', async ({ page }) => {
+  await signIn(page)
+  const calls: ChatBody[] = []
+  // Holds the tidy call, so the switch finds a run under way.
+  await page.route('https://openrouter.ai/api/v1/chat/completions', async (route) => {
+    const body = route.request().postDataJSON() as ChatBody | null
+    if (body?.stream !== false) return route.fallback()
+    calls.push(body)
+  })
+  const toggle = async () => {
+    await page.getByRole('button', { name: 'Open menu' }).click()
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByRole('switch', { name: 'Tidying' }).click()
+    await settings.getByRole('button', { name: 'Close' }).click()
+    await expect(settings).toHaveCount(0)
+  }
+
+  await toggle()
+  await modelWritesNote(page, 2, { path: 'shared/plot', description: 'Plot', body: 'See [[shared/nowhere]].' })
+  await send(page, 'Hello')
+  await expect(page.getByText(/^Reply 3 /)).toBeVisible()
+  expect(calls).toHaveLength(0)
+
+  await toggle()
+  await send(page, 'Hello again')
+  await expect(page.getByText(/^Reply 4 /)).toBeVisible()
+  await expect.poll(() => calls.length).toBe(1)
+
+  const stopped = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/chat/completions'))
+  await toggle()
+  await stopped
+})
+
+test('settings pick the tidy model and show the vault usage', async ({ page, api }) => {
+  api.tidy = () => []
+  await nearCopies(page, api)
+  await page.getByRole('button', { name: 'Open menu' }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByText('Vault usage $0.0001 · 10 in · 5 out')).toBeVisible()
+  await settings.getByRole('button', { name: 'Change tidy model' }).click()
+  await page.getByRole('dialog', { name: 'Tidy model' }).getByRole('button', { name: /^OpenAI: GPT-6/ }).click()
+  await expect(settings.getByText('openai/gpt-6')).toBeVisible()
+})
+
+test('a card shows model text as plain text, and the merged text is sanitised', async ({ page, api }) => {
+  const bad = '<img src=x onerror="window.pwned=1">'
+  api.tidy = (sent) => mergeThem(sent, { body: `Boats at dawn.\n\nGulls.\n\n${bad}`, reason: `<b>Bold</b> ${bad}`, path: 'shared/<b>x' })
+  await signIn(page)
+  await modelWritesNote(page, 2, { path: 'shared/harbour', description: 'The harbour', body: 'Boats at dawn.\n\nGulls.' })
+  await modelWritesNote(page, 4, { path: 'shared/harbours', description: 'Port', new: true, body: `Gulls.\n\n${bad}` })
+  await expect.poll(() => api.passes.length).toBe(1)
+
+  const review = await openReview(page, await openVault(page))
+  await expect(review.getByText(`<b>Bold</b> ${bad}`)).toBeVisible()
+  await expect(review.getByText('Goes to shared/<b>x')).toBeVisible()
+  await expect(review.locator('b')).toHaveCount(0)
+  await review.getByRole('button', { name: 'See diff' }).click()
+  await expect(review.getByText('Boats at dawn.')).toBeVisible()
+  await expect(review.locator('img, script')).toHaveCount(0)
+  expect(await page.evaluate(() => 'pwned' in window)).toBe(false)
+})
+
+test('a card made stale by a later edit refuses in plain words and leaves', async ({ page, api }) => {
+  api.tidy = (sent) => mergeThem(sent)
+  await nearCopies(page, api)
+  await send(page, `${TOOLCALL}:notes_edit:${JSON.stringify({ path: 'shared/harbour', expected_version: 1, old_text: 'dawn', new_text: 'dusk' })}`)
+  await expect(page.getByText(/^Reply 6 /)).toBeVisible()
+
+  const vault = await openVault(page)
+  const review = await openReview(page, vault)
+  await review.getByRole('button', { name: 'See diff' }).click()
+  await expect(review.getByText('These notes changed. This merge can no longer apply.')).toBeVisible()
+  await review.getByRole('button', { name: 'Merge', exact: true }).click()
+  await expect(page.getByText('This one changed. A note has new text.')).toBeVisible()
+  await expect(review.getByText('Nothing to review.')).toBeVisible()
+  await review.getByRole('button', { name: 'Back' }).click()
+  await expect(sharedShelf(vault).getByText('2 notes')).toBeVisible()
+})
+
+test('a card with long lines fits a phone with no sideways scroll', async ({ page, api }) => {
+  const long = 'x'.repeat(400)
+  api.tidy = (sent) => mergeThem(sent, { body: `Boats at dawn.\n\nGulls.\n\n${long}`, reason: long, path: `shared/${'y'.repeat(150)}` })
+  await signIn(page)
+  await modelWritesNote(page, 2, { path: 'shared/harbour', description: 'The harbour', body: 'Boats at dawn.\n\nGulls.' })
+  await modelWritesNote(page, 4, { path: 'shared/harbours', description: 'Port', new: true, body: `Gulls.\n\n${long}` })
+  await expect.poll(() => api.passes.length).toBe(1)
+
+  const review = await openReview(page, await openVault(page))
+  await review.getByRole('button', { name: 'See diff' }).click()
+  await expect(review.getByText('Merged note', { exact: true })).toBeVisible()
+  const sizes = await review.evaluate((el) => [...el.querySelectorAll<HTMLElement>('*')].filter((n) => n.scrollWidth > window.innerWidth).map((n) => n.className))
+  expect(sizes).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

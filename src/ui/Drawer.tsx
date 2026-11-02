@@ -4,6 +4,7 @@ import { deleteChat, restoreChat } from '../lib/send'
 import { backupDue } from '../lib/backup'
 import { db, storage } from '../lib/storage'
 import { NoteSheet } from './NoteSheet'
+import { ReviewSheet } from './ReviewSheet'
 import { Sheet } from './Sheet'
 import { useToast } from './Toast'
 import { Vault } from './Vault'
@@ -46,6 +47,7 @@ export function Drawer({ open, onClose, currentId, onSelect, onNew, onSettings, 
   /** Stays set while the sheet slides out, so the note does not blank during the exit. */
   const [noteId, setNoteId] = useState<string | null>(null)
   const [noteOpen, setNoteOpen] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean } | null>(null)
 
   useEffect(() => {
@@ -112,6 +114,7 @@ export function Drawer({ open, onClose, currentId, onSelect, onNew, onSettings, 
                 setNoteId(id)
                 setNoteOpen(true)
               }}
+              onReview={() => setReviewOpen(true)}
             />
           ) : (
             <>
@@ -197,6 +200,7 @@ export function Drawer({ open, onClose, currentId, onSelect, onNew, onSettings, 
         </div>
       </Sheet>
       <NoteSheet noteId={noteId} open={noteOpen} onClose={() => setNoteOpen(false)} conversationId={currentId} />
+      <ReviewSheet open={reviewOpen} onClose={() => setReviewOpen(false)} />
     </>
   )
 }
