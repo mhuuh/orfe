@@ -679,6 +679,7 @@ test('settings pick the tidy model and show the vault usage', async ({ page, api
   await page.getByRole('button', { name: 'Settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings.getByText('Vault usage $0.0001 · 10 in · 5 out')).toBeVisible()
+  await expect(settings.getByText(/^Last run .*: Nothing to change\.$/)).toBeVisible()
   await settings.getByRole('button', { name: 'Change tidy model' }).click()
   await page.getByRole('dialog', { name: 'Tidy model' }).getByRole('button', { name: /^OpenAI: GPT-6/ }).click()
   await expect(settings.getByText('openai/gpt-6')).toBeVisible()

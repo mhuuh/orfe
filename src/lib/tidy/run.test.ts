@@ -968,7 +968,109 @@ describe('a run and what happens during it', () => {
   })
 })
 
+describe('the trace of a run', () => {
+  const result = async () => (await settings()).lastTidyResult
+
+  it('no run, no trace', async () => {
+    await write('shared/plain', 'Nothing to see.')
+    await maybeTidy(NOW)
+    expect(await result()).toBeNull()
+  })
+
+  it('says when it ran and what it changed', async () => {
+    const a = await broken()
+    replies(() => [{ type: 'tag', id: a.id, tags: ['t'] }])
+    await maybeTidy(NOW)
+    expect(await result()).toEqual({ at: NOW, text: 'Changed 1 note.' })
+  })
+
+  it('counts changes and proposals apart', async () => {
+    const a = await broken()
+    const b = await write('shared/other', 'Words')
+    replies(() => [
+      { type: 'tag', id: a.id, tags: ['t'] },
+      { type: 'tag', id: b.id, tags: ['t'] },
+      { type: 'delete', ids: [b.id], reason: 'Empty' },
+    ])
+    await maybeTidy(NOW)
+    expect((await result())?.text).toBe('Changed 2 notes. 1 proposal to review.')
+  })
+
+  it('says so when a run found nothing to do', async () => {
+    await broken()
+    await maybeTidy(NOW)
+    expect((await result())?.text).toBe('Nothing to change.')
+  })
+
+  it('says why a call failed: a retired model, a bad key, an empty purse', async () => {
+    await broken()
+    answer = async () => new Response('{"error":{"message":"No endpoints found for tidy/model"}}', { status: 404 })
+    await maybeTidy(NOW)
+    expect(await result()).toEqual({ at: NOW, text: 'Failed: No endpoints found for tidy/model' })
+  })
+
+  it('says so when the model sent no usable JSON', async () => {
+    await broken()
+    answer = async () => reply('No JSON here')
+    await maybeTidy(NOW)
+    expect((await result())?.text).toBe('Failed: the reply held no usable JSON.')
+  })
+
+  it('says so when the call took too long', async () => {
+    shortClock()
+    await broken()
+    answer = hangs
+    await maybeTidy(NOW)
+    expect((await result())?.text).toBe('Failed: it took too long.')
+  })
+
+  it('says so when it was stopped', async () => {
+    await broken()
+    const call = held(() => actions())
+    const run = maybeTidy(NOW)
+    await call.started
+    stopTidy()
+    call.open()
+    await run
+    expect((await result())?.text).toBe('Stopped.')
+  })
+
+  it('says so when a protected note changed and the run was taken back', async () => {
+    const a = await broken()
+    const p = await write('shared/poem', SECRET, { protected: true })
+    answer = async () => {
+      await db.notes.update(p.id, { body: 'changed', bodyHash: 'x' })
+      return reply(JSON.stringify({ actions: [{ type: 'tag', id: a.id, tags: ['t'] }] }))
+    }
+    await maybeTidy(NOW)
+    expect((await result())?.text).toBe('Taken back: a protected note changed during the run.')
+  })
+
+  it('a long error stays one short line', async () => {
+    await broken()
+    answer = async () => new Response(JSON.stringify({ error: { message: 'x'.repeat(5000) } }), { status: 500 })
+    await maybeTidy(NOW)
+    expect((await result())!.text.length).toBeLessThan(320)
+  })
+})
+
 describe('handled findings', () => {
+  it('count only after the proposals land, so a reload in that gap loses no merge', async () => {
+    const a = await broken()
+    const handled = () => storage.getCache<string[]>('tidy-handled').then((r) => r?.value ?? [])
+    let during: string[] | null = null
+    const real = notes.propose.bind(notes)
+    vi.spyOn(notes, 'propose').mockImplementation(async (...args) => {
+      during = await handled()
+      return real(...args)
+    })
+    replies(() => [{ type: 'delete', ids: [a.id], reason: 'Empty' }])
+    await maybeTidy(NOW)
+    expect(during).toEqual([])
+    expect(await proposals()).toHaveLength(1)
+    expect(await handled()).not.toEqual([])
+  })
+
   it('a finding a run could not clear does not wake a paid run the next day', async () => {
     await broken()
     await maybeTidy(NOW)

@@ -195,6 +195,11 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
               checked={settings.tidying}
               onToggle={() => setTidying(!settings.tidying)}
             />
+            {settings.lastTidyResult && (
+              <div className={css.meta}>
+                Last run {new Date(settings.lastTidyResult.at).toLocaleDateString()}: {settings.lastTidyResult.text}
+              </div>
+            )}
             <div className={css.row}>
               <span className={css.mono}>{settings.tidyModel}</span>
               <button className={css.pill} aria-label="Change tidy model" onClick={() => setPicking('tidyModel')}>

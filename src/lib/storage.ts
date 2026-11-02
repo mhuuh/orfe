@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tidying: true,
   lastTidyAt: null,
   lastTidyRun: null,
+  lastTidyResult: null,
   // Checked against the live catalog on 2026-11-01: 1M context, and reasoning is not mandatory.
   summaryModel: 'google/gemini-3.1-flash-lite',
   tidyModel: 'anthropic/claude-sonnet-5.5',

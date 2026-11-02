@@ -259,6 +259,8 @@ export interface Settings {
    * `count` stays 0 until the run ends. `shown`: the line has shown, so it doesn't show again.
    */
   lastTidyRun: { runId: string; count: number; shown?: true } | null
+  /** How the last run ended, in words: what it did, or why it failed. Null: no run yet. */
+  lastTidyResult: { at: number; text: string } | null
   summaryModel: string
   tidyModel: string
   /** Cost of work the user did not ask for in a message: summaries and tidy runs. */

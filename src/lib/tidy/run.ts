@@ -3,7 +3,7 @@ import { hashText } from '../hash'
 import { holdsEveryLine } from '../notes/lines'
 import { MAX_BODY, normalisePath, safeCut, shelfOf, shownPath } from '../notes/rules'
 import { notes, refOf, type Result, type RevertReport, type Writer } from '../notes/store'
-import { completeOnce } from '../smallModel'
+import { completeOnce, type SmallReply } from '../smallModel'
 import { addUsage, newId, storage } from '../storage'
 import type { Note, Proposal, Settings } from '../types'
 import { lintNotes, selectForRun, type Finding } from './lint'
@@ -14,6 +14,7 @@ export const TIDY_MAX_TOKENS = 9000
 /** A call that takes longer stops. */
 export const RUN_MS = 120_000
 const MAX_REASON = 300
+const STOPPED = 'Stopped.'
 const MAX_NEW_TAGS = 8
 const MAX_TAG = 40
 /** A clock this far behind the last run is a second tab, not a clock that went back. */
@@ -273,6 +274,44 @@ export async function undoTidyRun(runId: string): Promise<RevertReport | null> {
   return mine ? notes.revertRun(runId) : null
 }
 
+/** Stores the line under the Tidying switch. A run that failed must leave a trace too. */
+const record = (at: number, text: string): Promise<void> =>
+  storage.mutateSettings(() => ({ lastTidyResult: { at, text: safeCut(text, MAX_REASON) } }))
+
+const plural = (n: number, word: string): string => `${n} ${n === 1 ? word : `${word}s`}`
+
+const changeWords = (changed: number): string => (changed > 0 ? `Changed ${plural(changed, 'note')}.` : '')
+
+/** Acts on the reply and says how the run ended, for the line under the Tidying switch. */
+async function settle(reply: SmallReply, timedOut: boolean, signal: AbortSignal, seen: Map<string, Note>, seals: Map<string, string>, now: number): Promise<string> {
+  if (timedOut) return 'Failed: it took too long.'
+  const { tidying, lastTidyRun } = await storage.getSettings()
+  if (signal.aborted || !tidying) return STOPPED
+  if ('error' in reply) return `Failed: ${reply.error}`
+  const actions = actionsIn(reply.text, seen)
+  if (!actions) return 'Failed: the reply held no usable JSON.'
+
+  const runId = newId()
+  const by: Writer = { writer: 'tidy', messageId: null, callId: null }
+  // Before the first change, so a crash or an app update part way through still leaves an Undo.
+  await storage.mutateSettings(() => ({ lastTidyRun: { runId, count: 0 } }))
+  const changed = await applyAll(actions, seen, { ...by, runId }, signal)
+  if (!(await sealsHold(seals))) {
+    await notes.revertRun(runId, by)
+    await storage.mutateSettings(() => ({ lastTidyRun: null }))
+    return 'Taken back: a protected note changed during the run.'
+  }
+  await storage.mutateSettings(() => ({ lastTidyRun: changed.size > 0 ? { runId, count: changed.size } : lastTidyRun }))
+  if (signal.aborted) return `${STOPPED} ${changeWords(changed.size)}`.trim()
+  const versions = new Map([...seen].map(([id, n]) => [id, n.version]))
+  let proposed = 0
+  for (const a of actions) {
+    if ((a.type === 'merge' || a.type === 'delete') && (await notes.propose(proposalOf(a, now), versions))) proposed++
+  }
+  const words = [changeWords(changed.size), proposed > 0 ? `${plural(proposed, 'proposal')} to review.` : ''].filter((w) => w !== '')
+  return words.join(' ') || 'Nothing to change.'
+}
+
 /** The run itself. `all`: every live note. `fresh`: the findings not handled yet. `handled`: the rest. */
 async function run(now: number, key: string, model: string, all: Note[], fresh: Finding[], handled: Set<string>): Promise<void> {
   const picked = selectForRun(fresh, all)
@@ -304,34 +343,18 @@ async function run(now: number, key: string, model: string, all: Note[], fresh: 
   })
   clearTimeout(timer)
 
-  // The provider billed this even if the reply is no use, and a call stopped by the timer can be
-  // billed with no usage to show for it. So in both cases a finding the run read counts as handled,
-  // or a model that can't deal with it, or a slow one, would be paid again every day. A finding
-  // that did not fit in the run waits for the next one. A network failure or a stop by hand tries
-  // again tomorrow.
   const usage = reply.usage
   if (usage) await storage.mutateSettings((s) => ({ vaultUsage: addUsage(s.vaultUsage, usage) }))
-  if (usage || timedOut) await remember(sent)
-  const { tidying, lastTidyRun } = await storage.getSettings()
-  if ('error' in reply || controller.signal.aborted || !tidying) return
-  const actions = actionsIn(reply.text, seen)
-  if (!actions) return
-
-  const runId = newId()
-  const by: Writer = { writer: 'tidy', messageId: null, callId: null }
-  // Before the first change, so a crash or an app update part way through still leaves an Undo.
-  await storage.mutateSettings(() => ({ lastTidyRun: { runId, count: 0 } }))
-  const changed = await applyAll(actions, seen, { ...by, runId }, controller.signal)
-  if (!(await sealsHold(seals))) {
-    await notes.revertRun(runId, by)
-    await storage.mutateSettings(() => ({ lastTidyRun: null }))
-    return
-  }
-  await storage.mutateSettings(() => ({ lastTidyRun: changed.size > 0 ? { runId, count: changed.size } : lastTidyRun }))
-  if (controller.signal.aborted) return
-  const versions = new Map([...seen].map(([id, n]) => [id, n.version]))
-  for (const a of actions) {
-    if (a.type === 'merge' || a.type === 'delete') await notes.propose(proposalOf(a, now), versions)
+  try {
+    await record(now, await settle(reply, timedOut, controller.signal, seen, seals, now))
+  } finally {
+    // The provider billed this even if the reply is no use, and a call stopped by the timer can be
+    // billed with no usage to show for it. So in both cases a finding the run read counts as handled,
+    // or a model that can't deal with it, or a slow one, would be paid again every day. A finding
+    // that did not fit in the run waits for the next one. A network failure or a stop by hand tries
+    // again tomorrow. This comes last: a reload before it costs one more run, and a reload after
+    // it, with the proposals not saved, would lose a merge for as long as the finding stands.
+    if (usage || timedOut) await remember(sent)
   }
 }
 
@@ -360,6 +383,7 @@ export async function maybeTidy(now: number): Promise<void> {
     await run(now, settings.key, settings.tidyModel, all, fresh, handled)
   } catch (e) {
     console.error('tidy failed', e)
+    await record(now, `Failed: ${e instanceof Error ? e.message : String(e)}`).catch(() => {})
   } finally {
     current = null
     running = false
