@@ -332,6 +332,21 @@ test('a link in a note opens that note', async ({ page }) => {
   await expect(note.getByText('Boats at dawn.')).toBeVisible()
 })
 
+test('the end of a reply wakes the tidy run, once', async ({ page, api }) => {
+  await signIn(page)
+  const broken = JSON.stringify({ path: 'shared/plot-threads', description: 'Threads', body: 'See [[shared/nowhere]].' })
+  await send(page, `${TOOLCALL}:notes_write:${broken}`)
+  await expect(page.getByText(/^Reply 2 /)).toBeVisible()
+
+  await expect.poll(() => api.passes.length).toBe(1)
+  expect(JSON.stringify(api.passes[0].messages)).toContain('You tidy a personal vault')
+
+  // That model reply is no JSON, so nothing changed, and the day's run is spent.
+  await send(page, 'Hello again')
+  await expect(page.getByText(/^Reply 3 /)).toBeVisible()
+  expect(api.passes).toHaveLength(1)
+})
+
 test('a note body is sanitised', async ({ page }) => {
   await signIn(page)
   const bad = JSON.stringify({ path: 'chat/bad', description: 'Bad', body: 'Hi <img src=x onerror="window.pwned=1"><script>window.pwned=1</script>' })

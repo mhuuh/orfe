@@ -10,8 +10,9 @@ import './styles/base.css'
 import { App } from './App'
 import { DEFAULT_SETTINGS, storage } from './lib/storage'
 import { requestPersist } from './lib/backup'
-import { backfillAtStart, recoverInterrupted } from './lib/send'
+import { backfillAtStart, onGenerationEnd, recoverInterrupted } from './lib/send'
 import { applyUpdateIfIdle, setUpdatePending } from './lib/appUpdate'
+import { maybeTidy } from './lib/tidy/run'
 import { applyTheme } from './ui/theme'
 
 async function start() {
@@ -33,6 +34,21 @@ async function start() {
     </StrictMode>,
   )
   void backfillAtStart(recovered)
+  tidyWhenIdle()
+}
+
+/**
+ * The tidy run looks for work at the moments an app update does, with one change: when the app
+ * comes back, not when it leaves, because a run needs the app open. An installed app is rarely
+ * cold-started, so a start alone would not be enough. `maybeTidy` checks that the app is idle.
+ */
+function tidyWhenIdle() {
+  const look = () => void maybeTidy(Date.now())
+  onGenerationEnd(look)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') look()
+  })
+  look()
 }
 
 /**
