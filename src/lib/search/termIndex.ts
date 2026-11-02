@@ -1,6 +1,7 @@
 import type Dexie from 'dexie'
 import { db, type KvRow } from '../db'
 import { hashText } from '../hash'
+import { textOf } from '../messageText'
 import type { Message, SearchDoc } from '../types'
 import { wordsOf, wordTokens, tokens } from './tokens'
 
@@ -88,13 +89,7 @@ export const MAX_KEYS_PER_SEARCH = 24000
 /** Query words read. Past this the rest are dropped. A form of a word counts as a word. */
 export const MAX_QUERY_WORDS = 8
 
-/**
- * The text of the active version, as stored. Strip and plain change what goes out, not what is
- * stored, so they have no effect here. Tool steps stay out: history search covers messages, and
- * notes have their own search.
- */
-export const textOf = (m: Message): string =>
-  (m.versions[m.activeVersion]?.content ?? []).flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n')
+export { textOf }
 
 /**
  * A term as the index holds it, filed under its chat. A search then reads only its own chat's rows.
