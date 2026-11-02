@@ -717,8 +717,9 @@ export const notes: NoteStore = {
       if (holder) {
         const merged = place(holder) !== place(n) && (await history(holder.id)).some((r) => r.mergedFrom?.id === n.id)
         if (!merged) return refuse(`Error: ${shownPath(holder)} holds this path now. Move that note, then restore this one.`)
-        const mine = lower(place(n))
-        await commit(holder, bump(holder, { aliases: holder.aliases.filter((a) => lower(a) !== mine) }), by)
+        // The merge gave it this note's old paths too. They all come back, or a link to one would stay on the other note.
+        const mine = new Set([place(n), ...n.aliases].map(lower))
+        await commit(holder, bump(holder, { aliases: holder.aliases.filter((a) => !mine.has(lower(a))) }), by)
       }
       const next = bump(n, { deletedAt: null })
       return { ok: await commit(n, await atPlace({ ...next, aliases: await freeAliases(next) }), by) }

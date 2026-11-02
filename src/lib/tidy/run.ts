@@ -262,15 +262,24 @@ export async function claimTidyLine(): Promise<TidyLine | null> {
   return won && count > 0 ? { runId: run.runId, count } : null
 }
 
-/** Takes a run back and forgets it, so it can't be taken back twice. Null: it is not the last run any more. */
+/**
+ * Takes a run back and forgets it, so it can't be taken back twice. Null: it is not the last run any
+ * more. If the revert fails, the run comes back, so that Undo can be tried again.
+ */
 export async function undoTidyRun(runId: string): Promise<RevertReport | null> {
-  let mine = false
+  let held: Settings['lastTidyRun'] = null
   await storage.mutateSettings((s) => {
     if (s.lastTidyRun?.runId !== runId) return null
-    mine = true
+    held = s.lastTidyRun
     return { lastTidyRun: null }
   })
-  return mine ? notes.revertRun(runId) : null
+  if (!held) return null
+  try {
+    return await notes.revertRun(runId)
+  } catch (e) {
+    await storage.mutateSettings((s) => (s.lastTidyRun === null ? { lastTidyRun: held } : null))
+    throw e
+  }
 }
 
 /** Stores the line under the Tidying switch. A run that failed must leave a trace too. */

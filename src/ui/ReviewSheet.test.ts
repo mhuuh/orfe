@@ -48,6 +48,16 @@ describe('heldLine', () => {
     expect(heldLine(poem, [poem, twin], ['p', 't'])).toBe('No other note holds all of these lines.')
   })
 
+  it('names no note from the shelf of another chat', () => {
+    const mine = note({ id: 'p', shelf: 'chat-a', body: 'One' })
+    const other = note({ id: 'o', shelf: 'chat-b', path: 'private', body: 'One' })
+    const same = note({ id: 's', shelf: 'chat-a', path: 'mine-too', body: 'One' })
+    const shared = note({ id: 'h', shelf: 'shared', path: 'for-all', body: 'One' })
+    expect(heldLine(mine, [mine, other], ['p'])).toBe('No other note holds all of these lines.')
+    expect(heldLine(mine, [mine, other, same], ['p'])).toBe('Held whole in "Mine too".')
+    expect(heldLine(mine, [mine, other, shared], ['p'])).toBe('Held whole in "For all".')
+  })
+
   it('says when a note is empty', () => {
     expect(heldLine(note({ body: ' \n' }), [], ['n'])).toBe('This note is empty.')
   })

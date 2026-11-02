@@ -43,7 +43,9 @@ export function blankLines({ lostBlanks, newBlanks }: SourcePlan): string[] {
 /** What a delete card says about where the words stay, from the text as it is now. */
 export function heldLine(note: Note, all: Note[], ids: string[]): string {
   if (note.body.trim() === '') return 'This note is empty.'
-  const holder = all.find((n) => !ids.includes(n.id) && holdsWhole(note.body, n.body))
+  // Another chat's shelf is private to it, so a card here does not name its notes.
+  const seen = all.filter((n) => n.shelf === 'shared' || n.shelf === note.shelf)
+  const holder = seen.find((n) => !ids.includes(n.id) && holdsWhole(note.body, n.body))
   return holder ? `Held whole in "${noteName(holder.path)}".` : 'No other note holds all of these lines.'
 }
 

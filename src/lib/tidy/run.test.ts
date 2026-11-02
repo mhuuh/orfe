@@ -1219,6 +1219,18 @@ describe('the tidied line', () => {
     expect(await undoTidyRun(run?.runId as string)).toBeNull()
   })
 
+  it('an Undo that fails can be tried again', async () => {
+    const a = await tagged()
+    const run = await claimTidyLine()
+    const held = (await settings()).lastTidyRun
+    vi.spyOn(notes, 'revertRun').mockRejectedValueOnce(new Error('database gone'))
+    await expect(undoTidyRun(run?.runId as string)).rejects.toThrow('database gone')
+    expect((await settings()).lastTidyRun).toEqual(held)
+
+    expect(await undoTidyRun(run?.runId as string)).toEqual({ undone: [a.id], kept: [] })
+    expect((await settings()).lastTidyRun).toBeNull()
+  })
+
   it('Undo says what stayed', async () => {
     const a = await tagged()
     const run = await claimTidyLine()

@@ -1365,6 +1365,18 @@ describe('applying a proposal', () => {
     expect((await fresh(a.id)).aliases).toEqual(['shared/a'])
   })
 
+  it('a source that comes back takes its own old paths back too', async () => {
+    const a = await create(shared('a'), POEM)
+    const b0 = await create(shared('b'), COPY)
+    const b = okNote(await notes.move(refOf(b0), 'shared/b2', YOU))
+    await notes.applyProposal((await merge(a, b)).id)
+
+    const back = okNote(await notes.restore(b.id, YOU))
+    expect(back).toMatchObject({ path: 'b2', aliases: ['shared/b'] })
+    expect((await notes.read(shared('b')))?.id).toBe(b.id)
+    expect((await fresh(a.id)).aliases).toEqual(['shared/a'])
+  })
+
   it('an old path of another note still stops a restore', async () => {
     const a = await create(shared('a'), 'x')
     okNote(await notes.remove(refOf(a), YOU))
