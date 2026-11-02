@@ -1,3 +1,4 @@
+import { goodTags } from '../abilities/args'
 import { isIdle } from '../appUpdate'
 import { hashText } from '../hash'
 import { holdsEveryLine } from '../notes/lines'
@@ -15,8 +16,6 @@ export const TIDY_MAX_TOKENS = 9000
 export const RUN_MS = 120_000
 const MAX_REASON = 300
 const STOPPED = 'Stopped.'
-const MAX_NEW_TAGS = 8
-const MAX_TAG = 40
 /** A clock this far behind the last run is a second tab, not a clock that went back. */
 const CLOCK_MARGIN = 60_000
 /** Where the fingerprints of handled findings live. A row in `db.cache`: losing it costs one run. */
@@ -75,9 +74,9 @@ function onOwnShelf(n: Note, path: string): boolean {
 }
 
 function newTags(v: unknown): string[] | null {
-  if (!Array.isArray(v) || v.length > MAX_NEW_TAGS) return null
+  if (!Array.isArray(v)) return null
   const clean = v.map((t) => (typeof t === 'string' ? t.trim() : ''))
-  return clean.every((t) => t !== '' && t.length <= MAX_TAG && !/\p{Cc}/u.test(t)) ? clean : null
+  return goodTags(clean) ? clean : null
 }
 
 function mergeOf(a: Record<string, unknown>, seen: Map<string, Note>): Waiting | null {

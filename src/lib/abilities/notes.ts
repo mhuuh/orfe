@@ -1,7 +1,7 @@
 import { badPathText, echo, hasStripMarker, normalisePath, PLACEHOLDER, shelfOf, shownPath } from '../notes/rules'
 import { notes, type Result, type Span } from '../notes/store'
 import type { Note, ToolPart } from '../types'
-import { asArgs, flag, list, num, paginate, raw, word, type Args } from './args'
+import { asArgs, flag, goodTags, list, MAX_TAG_CHARS, MAX_TAGS, num, paginate, raw, word, type Args } from './args'
 import { outcome } from './outcome'
 import type { Ability, AbilityCtx, StepWords } from './registry'
 
@@ -241,6 +241,10 @@ function run(name: string, a: Args, ctx: AbilityCtx): Promise<string> | string {
       return read(a, ctx)
   }
   if (!path) return `Error: ${name} needs a path. Send the call again with a path that starts with shared/ or chat/.`
+  const tags = list(a.tags)
+  if (tags && !goodTags(tags)) {
+    return `Error: Tags can be at most ${MAX_TAGS}, each at most ${MAX_TAG_CHARS} characters, with no line breaks. Send the call again with fewer or shorter tags.`
+  }
 
   switch (name) {
     case 'notes_write': {
@@ -253,7 +257,7 @@ function run(name: string, a: Args, ctx: AbilityCtx): Promise<string> | string {
       const input = {
         body,
         description,
-        tags: list(a.tags),
+        tags,
         expectedVersion: num(a.expected_version) || undefined,
         isNew: flag(a.new),
         shrink: flag(a.shrink),
@@ -274,7 +278,7 @@ function run(name: string, a: Args, ctx: AbilityCtx): Promise<string> | string {
       }
       const newText = oldText ? raw(a.new_text) : raw(a.new_text) || undefined
       if (newText && hasStripMarker(newText)) return PLACEHOLDER
-      const change = { oldText, newText, tags: list(a.tags), description: word(a.description), expectedVersion }
+      const change = { oldText, newText, tags, description: word(a.description), expectedVersion }
       return notes.edit(ref, change, by).then((r) =>
         report(r, (n, span) => {
           const done = `Edited ${shownPath(n)}. ${atVersion(n)}`

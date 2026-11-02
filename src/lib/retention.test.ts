@@ -104,6 +104,35 @@ describe('keptWhole', () => {
   })
 })
 
+describe('a write that Mikael undid', () => {
+  const WROTE = 'Wrote chat/x. It is at version 1.'
+  const write = (extra: Partial<ToolPart> = {}) => stepOf('c1', WROTE, { name: 'notes_write', args: { path: 'chat/x', description: 'd', body: 'b' }, ...extra })
+
+  it('says so in its result, and in the count', () => {
+    const undone = write({ undone: true })
+    const out = toolMessage(buildOutgoing(chat(1, undone), opts))?.content
+    expect(out).toBe(`${WROTE} Mikael undid this.`)
+    const part = stepCounter(ON, chat(1, undone))(undone)
+    expect(part).toBe(undone.name.length + JSON.stringify(undone.args).length + (out as string).length)
+  })
+
+  it('a kept write and a plain one say nothing', () => {
+    expect(toolMessage(buildOutgoing(chat(1, write()), opts))?.content).toBe(WROTE)
+    expect(toolMessage(buildOutgoing(chat(1, write({ kept: true })), opts))?.content).toBe(WROTE)
+  })
+
+  it('still says so once the result is a pointer', () => {
+    const big = write({ result: READ, undone: true })
+    expect(toolMessage(buildOutgoing(chat(3, big), opts))?.content).toMatch(/Stripped\.\) Mikael undid this\.$/)
+  })
+
+  it('costs no cold turn: the check hides results', () => {
+    const before = buildOutgoing(chat(1, write()), opts)
+    const after = buildOutgoing(chat(1, write({ undone: true })), opts)
+    expect(isCold(lastRequest(before), { model: 'm/a', provider: null, toolsHash: null, outgoing: after, now: 0, ttlMs: 1000 })).toBe(false)
+  })
+})
+
 describe('a strip stored at a trim', () => {
   it('strips a finished turn before its two turns have passed, and only up to its mark', () => {
     expect(keptWhole(chat(1), 2).has('c1')).toBe(false)

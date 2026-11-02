@@ -21,6 +21,12 @@ export const list = (v: unknown): string[] | undefined => {
   return tags.length > 0 ? tags : undefined
 }
 
+/** Tags a model may give at one time, and the length of each. Tool calls and tidy runs follow the same rule. */
+export const MAX_TAGS = 8
+export const MAX_TAG_CHARS = 40
+export const goodTags = (tags: string[]): boolean =>
+  tags.length <= MAX_TAGS && tags.every((t) => t !== '' && t.length <= MAX_TAG_CHARS && !/\p{Cc}/u.test(t))
+
 /** Splits at line ends. A line longer than a page is cut, so every page fits and each is reachable. */
 export function paginate(lines: string[], chars: number): string[] {
   const pages: string[] = []

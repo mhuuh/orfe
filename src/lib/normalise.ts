@@ -84,6 +84,8 @@ function toOut(turn: Turn): OutMessage {
 
 /** The result a model reads for a call. A running step has none yet, and its call must still get an answer. */
 const UNFINISHED = 'This call did not finish. Its result is not known. Check before you run it again.'
+/** Added to an undone write, or the next reply speaks of a note that is gone. A flat line stays as it is: that one would cost a cold turn. */
+const UNDONE = 'Mikael undid this.'
 
 /** The name pattern strict providers enforce. One bad name would make them refuse every later turn. */
 const CALL_NAME = /^[a-zA-Z0-9_-]{1,64}$/
@@ -120,7 +122,8 @@ function toCall(part: ToolPart, o: RoundOptions): OutToolCall {
  */
 function resultText(part: ToolPart, o: RoundOptions): string {
   if (part.status === 'running') return UNFINISHED
-  return resultStays(part, o.kept) ? part.result : pointerFor(part)
+  const text = resultStays(part, o.kept) ? part.result : pointerFor(part)
+  return part.undone ? `${text} ${UNDONE}` : text
 }
 
 function render(content: ContentPart[], o: RoundOptions, media: MediaOptions): OutMessage[] {
