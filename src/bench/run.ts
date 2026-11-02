@@ -323,7 +323,7 @@ export async function runBench(opts: { messages: number; oneChat?: boolean; char
     await rows.add(long)
     const longMessageMs = await timed(() => index.index(long.id))
     await rows.delete(long.id)
-    await index.remove(long.id)
+    await index.index(long.id)
 
     const repairMs = await timed(async () => {
       while (!(await index.backfill(SLICE_MS))) await breathe()
