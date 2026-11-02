@@ -89,7 +89,7 @@ describe('search', () => {
   it('a deleted message leaves the index', async () => {
     const m = await indexed('kissa')
     await storage.deleteMessage(m.id)
-    await searchIndex.remove(m.id)
+    await searchIndex.index(m.id)
     expect(await found('kissa')).toEqual([])
     expect(await db.searchDocs.count()).toBe(0)
   })

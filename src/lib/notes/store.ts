@@ -125,7 +125,7 @@ export interface NoteStore {
   restore(id: string, by: Writer): Promise<Result>
   /** Puts back the words of an old revision as a new write. The path and the protection stay as they are. */
   restoreRevision(revisionId: string, expectedVersion: number, by: Writer): Promise<Result>
-  undoCalls(messageId: string, callIds: string[], shelves: 'chat'): Promise<UndoReport>
+  undoCalls(messageId: string, callIds: string[]): Promise<UndoReport>
   /** Takes the message too, because a model can reuse an id across replies. */
   redoCalls(callIds: string[], messageId: string): Promise<RedoReport>
   /** The write a call made, never an undo or a redo of it. */

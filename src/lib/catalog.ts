@@ -43,7 +43,6 @@ export function fallbackModelInfo(id: string): ModelInfo {
 // The key carries the row's shape. A row saved before `tools` sits under 'catalog' and is never read,
 // so it cannot pass as "no tools". Bump the suffix when ModelInfo changes.
 export const CATALOG_CACHE_KEY = 'catalog.v3'
-const CACHE_KEY = CATALOG_CACHE_KEY
 const MAX_AGE = 60 * 60 * 1000
 const NON_CHAT = new Set(['embeddings', 'rerank', 'decisions', 'transcription'])
 
@@ -119,14 +118,14 @@ export function search(models: ModelInfo[], q: string): ModelInfo[] {
 export async function loadCatalog(
   opts: { force?: boolean } = {},
 ): Promise<{ models: ModelInfo[]; fetchedAt: number; stale: boolean; error?: string }> {
-  const cached = await storage.getCache<ModelInfo[]>(CACHE_KEY)
+  const cached = await storage.getCache<ModelInfo[]>(CATALOG_CACHE_KEY)
   const age = cached ? Date.now() - cached.at : Infinity
   if (cached && age <= MAX_AGE && !opts.force) {
     return { models: cached.value, fetchedAt: cached.at, stale: false }
   }
   try {
     const models = (await fetchModels()).map(toModelInfo)
-    await storage.setCache(CACHE_KEY, models)
+    await storage.setCache(CATALOG_CACHE_KEY, models)
     return { models, fetchedAt: Date.now(), stale: false }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
@@ -173,7 +172,7 @@ export function subscribeCatalog(fn: () => void): () => void {
 export function refreshCatalog(opts: { force?: boolean } = {}): Promise<void> {
   if (inflight) return inflight
   const run = async (): Promise<void> => {
-    const cached = await storage.getCache<ModelInfo[]>(CACHE_KEY)
+    const cached = await storage.getCache<ModelInfo[]>(CATALOG_CACHE_KEY)
     const fresh = cached !== undefined && Date.now() - cached.at <= MAX_AGE
     if (cached && current.models.length === 0) publish({ models: cached.value, stale: !fresh })
     if (fresh && !opts.force) return

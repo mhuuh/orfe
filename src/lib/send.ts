@@ -325,7 +325,7 @@ export async function undoReplyWrites(messageId: string, versions: Version[]): P
   const ids = callIds(versions)
   if (ids.length === 0) return { undone: [], kept: [] }
   return withNotes(async () => {
-    const report = await notes.undoCalls(messageId, ids, 'chat')
+    const report = await notes.undoCalls(messageId, ids)
     await mapSteps(messageId, (p) => {
       if (report.undone.includes(p.callId)) return { ...p, undone: true, kept: false }
       return report.kept.includes(p.callId) ? { ...p, kept: true } : p

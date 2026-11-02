@@ -3,14 +3,14 @@ import { textOf } from '../messageText'
 import type { Conversation, Message, Settings, Summary } from '../types'
 
 /*
- * For the caller (Task 19). Nothing here touches the database or the network.
+ * For the caller, `abilities/compaction.ts`. Nothing here touches the database or the network.
  *
  * - Order of a trim: `staleSummaries` (flag them all, clear a flag whose hash matches again), then
  *   `redoSummaries` (write those again), then `chunkSpans`, then `nextRollup` one at a time until
  *   it gives null. A run stops at a stale summary, so redo must come before roll-up.
  * - `nextRollup` takes the open spans from `chunkSpans` as its third argument, so that a late chunk
  *   is never swallowed. Replace the rolled summaries with the merged one, or the same rollup comes
- *   back. Give the merged summary `mergedFlags(parts)`.
+ *   back. Give the merged summary `mergedFlags(parts)`, and keep his words with `withCarried`.
  * - Pass `setting.mode === 'tokens' ? setting.limit : null` as `limitTokens`. In message mode the
  *   limit is a count of messages, and as tokens it would give a cap of a few tokens.
  * - A pass reads `passParts` for a chunk or a chapter (originals, except his edited text) or the
@@ -48,7 +48,7 @@ export const BLOCK_MAX_TOKENS = 4800
  * a run of chunks over the cap fewer. So a trim reads a bounded set however long the chat is. The
  * two-summary floor is the one soft spot: two large summaries (a quarter of the block each, or a
  * long edit of his) are read whole, which on a very big window is far above 64,000. The
- * `context_length` check in Task 19 must allow for that.
+ * `context_length` check in `abilities/compaction.ts` must allow for that.
  */
 export const STACK_MAX_SUMMARIES = 8
 export const STACK_MAX_CHARS = 64000
@@ -312,7 +312,7 @@ function stackOf(run: Summary[]): { level: number; ids: string[]; fromOriginals:
 
 /**
  * The one merge to do next, or null. The summaries named in `ids` come back as one new summary at
- * `level`, covering their ranges, and Task 19 must replace them with it: a rollup that left them in
+ * `level`, covering their ranges, and the caller must replace them with it: a rollup that left them in
  * place would be offered again. Redo stale summaries first (a run stops at one).
  *
  * `openSpans` is what `chunkSpans` gives for the same chat: messages no summary holds yet. A run

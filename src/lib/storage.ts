@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vaultUsage: zeroUsage(),
 }
 
-/** Fills fields that rows written before schema v2 or v3 do not have. Not written back. */
+/** Fills fields that older rows do not have. Not written back. */
 function withConversationDefaults(c: Conversation): Conversation {
   return {
     ...c,

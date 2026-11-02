@@ -697,7 +697,7 @@ describe('undoCalls and redoCalls', () => {
   it('undoCalls touches chat-shelf writes only', async () => {
     const c = await create(chat('todo'), 'chat text', model('c1'))
     const s = await create(shared('list'), 'shared text', model('c2'))
-    const report = await notes.undoCalls('m1', ['c1', 'c2'], 'chat')
+    const report = await notes.undoCalls('m1', ['c1', 'c2'])
     expect(report).toEqual({ undone: ['c1'], kept: [] })
     expect(await notes.read(chat('todo'))).toBeUndefined()
     expect((await notes.read(shared('list')))?.body).toBe('shared text')
@@ -708,14 +708,14 @@ describe('undoCalls and redoCalls', () => {
   it('a move between shelves counts as a shared write', async () => {
     await create(chat('todo'), 'x', model('c0'))
     okNote(await notes.move(chat('todo'), 'shared/todo', model('c1')))
-    expect(await notes.undoCalls('m1', ['c1'], 'chat')).toEqual({ undone: [], kept: [] })
+    expect(await notes.undoCalls('m1', ['c1'])).toEqual({ undone: [], kept: [] })
     expect((await notes.read(shared('todo')))?.body).toBe('x')
   })
 
   it('only touches writes of that message', async () => {
     await create(chat('a'), 'x', model('call_0', 'm1'))
     await create(chat('b'), 'y', model('call_0', 'm2'))
-    expect(await notes.undoCalls('m2', ['call_0'], 'chat')).toEqual({ undone: ['call_0'], kept: [] })
+    expect(await notes.undoCalls('m2', ['call_0'])).toEqual({ undone: ['call_0'], kept: [] })
     expect(await notes.read(chat('a'))).toBeDefined()
     expect(await notes.read(chat('b'))).toBeUndefined()
   })
@@ -724,7 +724,7 @@ describe('undoCalls and redoCalls', () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2')))
     okNote(await notes.write(chat('a'), body('three', { expectedVersion: 2 }), model('c3')))
-    const report = await notes.undoCalls('m1', ['c1', 'c2', 'c3'], 'chat')
+    const report = await notes.undoCalls('m1', ['c1', 'c2', 'c3'])
     expect(report.undone.sort()).toEqual(['c1', 'c2', 'c3'])
     expect(report.kept).toEqual([])
     expect(await notes.read(chat('a'))).toBeUndefined()
@@ -733,7 +733,7 @@ describe('undoCalls and redoCalls', () => {
   it('a note changed later stays, and the report says so', async () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('Mikael wrote this', { expectedVersion: 1 }), YOU))
-    expect(await notes.undoCalls('m1', ['c1'], 'chat')).toEqual({ undone: [], kept: ['c1'] })
+    expect(await notes.undoCalls('m1', ['c1'])).toEqual({ undone: [], kept: ['c1'] })
     expect((await notes.read(chat('a')))?.body).toBe('Mikael wrote this')
   })
 
@@ -741,7 +741,7 @@ describe('undoCalls and redoCalls', () => {
     await create(chat('a'), 'one', model('c1', 'm1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2', 'm2')))
     okNote(await notes.write(chat('a'), body('three', { expectedVersion: 2 }), model('c3', 'm1')))
-    const report = await notes.undoCalls('m1', ['c1', 'c3'], 'chat')
+    const report = await notes.undoCalls('m1', ['c1', 'c3'])
     expect(report).toEqual({ undone: ['c3'], kept: ['c1'] })
     expect((await notes.read(chat('a')))?.body).toBe('two')
   })
@@ -749,7 +749,7 @@ describe('undoCalls and redoCalls', () => {
   it('leaves out reads and a write that is already undone, so a redo cannot bring that back', async () => {
     await create(chat('a'), 'one', model('c1'))
     await notes.revert((await notes.byCall('c1'))!.id, YOU)
-    expect(await notes.undoCalls('m1', ['c1', 'a-read'], 'chat')).toEqual({ undone: [], kept: [] })
+    expect(await notes.undoCalls('m1', ['c1', 'a-read'])).toEqual({ undone: [], kept: [] })
   })
 
   it('a write whose undo was taken back counts as live again', async () => {
@@ -757,7 +757,7 @@ describe('undoCalls and redoCalls', () => {
     await notes.revert((await notes.byCall('c1'))!.id, YOU)
     await notes.revert((await last(n.id)).id, YOU)
     expect((await notes.read(chat('a')))?.body).toBe('one')
-    expect(await notes.undoCalls('m1', ['c1'], 'chat')).toEqual({ undone: ['c1'], kept: [] })
+    expect(await notes.undoCalls('m1', ['c1'])).toEqual({ undone: ['c1'], kept: [] })
     expect(await notes.read(chat('a'))).toBeUndefined()
   })
 
@@ -765,7 +765,7 @@ describe('undoCalls and redoCalls', () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2')))
     await create(chat('b'), 'other', model('c3'))
-    const { undone } = await notes.undoCalls('m1', ['c1', 'c2', 'c3'], 'chat')
+    const { undone } = await notes.undoCalls('m1', ['c1', 'c2', 'c3'])
     await notes.redoCalls(undone, 'm1')
     expect((await notes.read(chat('a')))?.body).toBe('two')
     expect((await notes.read(chat('b')))?.body).toBe('other')
@@ -774,7 +774,7 @@ describe('undoCalls and redoCalls', () => {
   it('redo acts only in reverse order of the undos, so a chain stays whole', async () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2')))
-    await notes.undoCalls('m1', ['c1', 'c2'], 'chat')
+    await notes.undoCalls('m1', ['c1', 'c2'])
     await notes.redoCalls(['c2'], 'm1')
     expect(await notes.read(chat('a'))).toBeUndefined()
     await notes.redoCalls(['c1'], 'm1')
@@ -785,7 +785,7 @@ describe('undoCalls and redoCalls', () => {
 
   it('redo does not bring back a note Mikael restored and then deleted', async () => {
     const n = await create(chat('a'), 'one', model('c1'))
-    const { undone } = await notes.undoCalls('m1', ['c1'], 'chat')
+    const { undone } = await notes.undoCalls('m1', ['c1'])
     expect(await notes.revert((await last(n.id)).id, YOU)).toBe('done')
     okNote(await notes.remove(chat('a'), YOU))
     await notes.redoCalls(undone, 'm1')
@@ -803,7 +803,7 @@ describe('undoCalls and redoCalls', () => {
   it('redo does nothing after a later write, even when that write was undone too', async () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2')))
-    await notes.undoCalls('m1', ['c2'], 'chat')
+    await notes.undoCalls('m1', ['c2'])
     okNote(await notes.write(chat('a'), body('three'), YOU))
     const n = (await notes.read(chat('a')))!
     await notes.revert((await last(n.id)).id, YOU)
@@ -814,7 +814,7 @@ describe('undoCalls and redoCalls', () => {
   it('redoCalls reports what it redid and what stayed', async () => {
     await create(chat('a'), 'one', model('c1'))
     await create(chat('b'), 'two', model('c2'))
-    await notes.undoCalls('m1', ['c1', 'c2'], 'chat')
+    await notes.undoCalls('m1', ['c1', 'c2'])
     okNote(await notes.write(chat('b'), body('Mikael wrote this'), YOU))
     expect(await notes.redoCalls(['c1', 'c2', 'nope'], 'm1')).toEqual({ redone: ['c1'], kept: ['nope', 'c2'] })
     expect(await notes.redoCalls(['c1'], 'm1')).toEqual({ redone: [], kept: ['c1'] })
@@ -823,7 +823,7 @@ describe('undoCalls and redoCalls', () => {
   it('redoCalls leaves a note that changed after the undo', async () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2')))
-    await notes.undoCalls('m1', ['c2'], 'chat')
+    await notes.undoCalls('m1', ['c2'])
     okNote(await notes.write(chat('a'), body('Mikael wrote this', { expectedVersion: 3 }), YOU))
     const before = await notes.revisions((await notes.read(chat('a')))!.id)
     await notes.redoCalls(['c2'], 'm1')
@@ -833,7 +833,7 @@ describe('undoCalls and redoCalls', () => {
 
   it('redo of a create does not take a path that a new note now holds', async () => {
     const old = await create(chat('a'), 'old', model('c1'))
-    await notes.undoCalls('m1', ['c1'], 'chat')
+    await notes.undoCalls('m1', ['c1'])
     await create(chat('a'), 'new', model('c2'))
     await notes.redoCalls(['c1'], 'm1')
     expect((await notes.read(chat('a')))?.body).toBe('new')
@@ -843,7 +843,7 @@ describe('undoCalls and redoCalls', () => {
   it('redo twice is safe, and a redone write can be undone again', async () => {
     await create(chat('a'), 'one', model('c1'))
     okNote(await notes.write(chat('a'), body('two', { expectedVersion: 1 }), model('c2')))
-    await notes.undoCalls('m1', ['c2'], 'chat')
+    await notes.undoCalls('m1', ['c2'])
     await notes.redoCalls(['c2'], 'm1')
     await notes.redoCalls(['c2'], 'm1')
     const n = (await notes.read(chat('a')))!
@@ -859,8 +859,8 @@ describe('undoCalls and redoCalls', () => {
   it('redoCalls can be scoped by message, because a model can reuse call_0', async () => {
     await create(chat('a'), 'x', model('call_0', 'm1'))
     await create(chat('b'), 'y', model('call_0', 'm2'))
-    await notes.undoCalls('m1', ['call_0'], 'chat')
-    await notes.undoCalls('m2', ['call_0'], 'chat')
+    await notes.undoCalls('m1', ['call_0'])
+    await notes.undoCalls('m2', ['call_0'])
     await notes.redoCalls(['call_0'], 'm1')
     expect(await notes.read(chat('a'))).toBeDefined()
     expect(await notes.read(chat('b'))).toBeUndefined()
@@ -869,7 +869,7 @@ describe('undoCalls and redoCalls', () => {
   it('redo brings a deleted note back to deleted', async () => {
     await create(chat('a'), 'x')
     okNote(await notes.remove(chat('a'), model('c1')))
-    await notes.undoCalls('m1', ['c1'], 'chat')
+    await notes.undoCalls('m1', ['c1'])
     expect(await notes.read(chat('a'))).toBeDefined()
     await notes.redoCalls(['c1'], 'm1')
     expect(await notes.read(chat('a'))).toBeUndefined()
@@ -908,7 +908,7 @@ describe('deleteChat and restoreChat', () => {
     expect(await notes.revisions(kept.id)).toHaveLength(1)
 
     // The write counts as latest again, so its Undo still works.
-    expect(await notes.undoCalls('m1', ['c1'], 'chat')).toEqual({ undone: ['c1'], kept: [] })
+    expect(await notes.undoCalls('m1', ['c1'])).toEqual({ undone: ['c1'], kept: [] })
   })
 
   it('a note moved to the shared shelf stays when its chat goes', async () => {

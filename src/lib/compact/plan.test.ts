@@ -360,7 +360,7 @@ describe('nextRollup', () => {
   }
 
   /**
-   * A long chat, chunk by chunk. Each rollup is applied the way Task 19 will: the merged summary
+   * A long chat, chunk by chunk. Each rollup is applied the way a run does: the merged summary
    * replaces its parts. The model answers at `factor` times the length asked.
    */
   function simulate(messages: number, limit: number | null, factor = 1): Run {

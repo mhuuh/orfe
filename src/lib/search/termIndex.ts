@@ -23,7 +23,6 @@ export interface SearchOptions {
 export interface SearchIndex {
   /** Makes the message's row match what is stored: a new row, an update, or no row if the message or its text is gone. */
   index(messageId: string): Promise<void>
-  remove(messageId: string): Promise<void>
   /** One delete for a whole chat. A long chat must not cost one transaction per message. */
   removeChat(conversationId: string): Promise<void>
   /**
@@ -88,8 +87,6 @@ export const MAX_ROWS_PER_TOKEN = 4000
 export const MAX_KEYS_PER_SEARCH = 24000
 /** Query words read. Past this the rest are dropped. A form of a word counts as a word. */
 export const MAX_QUERY_WORDS = 8
-
-export { textOf }
 
 /**
  * A term as the index holds it, filed under its chat. A search then reads only its own chat's rows.
@@ -206,9 +203,6 @@ export function createSearchIndex(store: Dexie): SearchIndex {
           await docs.put({ n, messageId, conversationId: m.conversationId, terms, textHash: hashOf(text) })
         } else if (held !== undefined) await docs.delete(held)
       })
-    },
-    async remove(messageId) {
-      await docs.where('messageId').equals(messageId).delete()
     },
     async removeChat(conversationId) {
       await docs.where('conversationId').equals(conversationId).delete()
