@@ -101,7 +101,7 @@ test('back closes the open sheet and stays on the chat', async ({ page }) => {
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible()
   await expect(drawer).toHaveCount(0)
-  await settings.getByRole('button', { name: 'Change' }).last().click() // the default model's Change
+  await settings.getByRole('button', { name: 'Change', exact: true }).last().click() // the default model's Change
   const models = page.getByRole('dialog', { name: 'Default model' })
   await expect(models).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(2)

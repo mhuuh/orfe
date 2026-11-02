@@ -1,5 +1,6 @@
 import type { Ability, SendPlan } from '../abilities/registry'
 import { storage } from '../storage'
+import type { Summary } from '../types'
 import { chunkSpans, nextRollup, renderBlock } from './plan'
 import { summaries } from './store'
 
@@ -11,7 +12,7 @@ import { summaries } from './store'
 export const redoDue = new Set<string>()
 
 /** Whether a rollup waits. A block written now would change again when it lands, and could be over its cap. */
-function unsettled(plan: SendPlan, rows: Awaited<ReturnType<typeof summaries.list>>): boolean {
+function unsettled(plan: SendPlan, rows: Summary[]): boolean {
   if (rows.length === 0) return false
   const newest = Math.max(...rows.map((r) => r.toOrder))
   const limit = plan.setting.mode === 'tokens' ? plan.setting.limit : null

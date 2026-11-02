@@ -10,7 +10,7 @@ const TEMPLATE = `Use these headings, in this order. Leave out a heading with no
 - Events in order: what happened, oldest first, one line each.
 - Open threads: questions, promises and plans that are not done.
 - World facts: places, rules, names and things that stay true.
-- Exact phrases: lines worth keeping word for word, in quotation marks. Poems, songs, vows and oaths, names given to things, and a character's way of speaking (how they talk, not only what they say) belong here.
+- Exact phrases: lines worth keeping word for word, in quotation marks. Poems, songs, vows and oaths, names given to things, codes and numbers that matter, and a character's way of speaking (how they talk, not only what they say) belong here.
 If the chat is not a story, keep the headings that fit and name any other heading plainly.`
 
 const RULES = `Write only what is on the page. Do not add, guess or explain. If something is not clear, leave it out.

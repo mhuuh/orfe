@@ -29,16 +29,17 @@ export { compactionAbility } from '../compact/ability'
 export const PREPARE_AT = 0.6
 /**
  * Passes in one run after a reply. At the default window a trim drops about 2.4 chunks, so 3 keeps
- * up, with a redo or a rollup in the same run at worst one reply late. A pass costs about $0.001 on
- * the default model, and a chapter about $0.01, so a first run on an old chat stays near a cent.
- * "Summarise earlier messages" has no limit: Mikael asks for that one, and he can stop it.
+ * up, with a redo or a rollup in the same run at worst one reply late. Measured on the default
+ * model, a chunk costs $0.001 to $0.002, and a chapter of 128,000 characters would cost about $0.015,
+ * so one run stays under 2 cents. "Summarise earlier messages" has no limit: Mikael asks for that
+ * one, and he can stop it.
  */
 export const PASSES_PER_RUN = 3
 /** A reply over this many times its ask is clipped, so one summary can't fill the block. */
 const CLIP = 1.5
 /**
  * Characters to a token, low on purpose, so the context check and `max_tokens` err on the safe side.
- * Live Finnish and English story text came to 3.1. The app's own count of 4 is for the window.
+ * Live Finnish and English story text came to 3.3 to 4.5. The app's own count of 4 is for the window.
  */
 const CHARS_PER_TOKEN = 2.5
 /** Room for a model's own thinking. It counts in `max_tokens`. */
@@ -120,15 +121,35 @@ export function summaryProblem(info: ModelInfo | undefined): string | null {
   return info.mandatoryReasoning ? 'This model always thinks first, so summaries cost more.' : null
 }
 
-/** A reply cut to `CLIP` times its ask, at a line end if one is near. Most replies pass through. */
-export function clipSummary(text: string, asked: number): string {
-  const limit = Math.round(asked * CLIP)
+/** A last line that is a heading. Models write them as `### Name` or as `- Name:`. */
+const HEADING_AT_END = /\n+(?:#+[^\n]*|[-*\s]*[^\n]*:)$/
+
+/** Cut to `limit` at a line end if one is near, or else at a word. A heading left with nothing under it goes too. */
+function cutTo(text: string, limit: number): string {
   if (text.length <= limit) return text
   const line = text.lastIndexOf('\n', limit)
-  if (line > limit / 2) return text.slice(0, line).trimEnd()
+  if (line > limit / 2) return text.slice(0, line).trimEnd().replace(HEADING_AT_END, '')
   const word = text.lastIndexOf(' ', limit - 1)
   return `${safeCut(text, word > limit / 2 ? word : limit - 1)}…`
 }
+
+/**
+ * A reply cut to `CLIP` times its ask. Most replies pass through. The template ends on "Exact
+ * phrases", so a plain cut takes the one part that can't be written again: in the live check a stack
+ * lost all its quotes that way. So the cut falls on what comes before that heading.
+ */
+export function clipSummary(text: string, asked: number): string {
+  const limit = Math.round(asked * CLIP)
+  if (text.length <= limit) return text
+  const at = text.search(/^[#*\s-]*Exact phrases/im)
+  if (at <= 0) return cutTo(text, limit)
+  const phrases = cutTo(text.slice(at).trimEnd(), limit)
+  const room = limit - phrases.length - 2
+  return room > 0 ? `${cutTo(text.slice(0, at).trimEnd(), room)}\n\n${phrases}` : phrases
+}
+
+/** Models often repeat the last line of the prompt. In the block it would be noise. */
+const withoutLength = (text: string): string => text.replace(/\s*Length: about \d+ words\.?\s*$/i, '')
 
 const promptFor = (level: number): string => (level === 0 ? SUMMARY_PROMPT : level === 1 ? CHAPTER_PROMPT : STACK_PROMPT)
 
@@ -200,7 +221,7 @@ async function write(p: Pass, messages: Message[], run: Run): Promise<boolean> {
     setState(run.id, { problem: `The last summary failed: ${reply.error}` })
     return false
   }
-  await store(p, resultOf(p, run, clipSummary(reply.text, asked), messages), hash, run.id)
+  await store(p, resultOf(p, run, clipSummary(withoutLength(reply.text), asked), messages), hash, run.id)
   return true
 }
 
@@ -247,7 +268,8 @@ function nextChunk(messages: Message[], rows: Summary[], start: number | null, c
 
 /** What comes next, in the order the plan needs: a redo, then a rollup, then a chunk. Null: nothing to do. */
 function nextPass(messages: Message[], rows: Summary[], run: Run, redo: boolean, chunk: () => { fromOrder: number; toOrder: number } | null): Pass | null {
-  const stale = redo ? rows.find((r) => redoSummaries(messages, rows).includes(r.id)) : undefined
+  const due = redo ? redoSummaries(messages, rows) : []
+  const stale = rows.find((r) => due.includes(r.id))
   if (stale) return { level: stale.level, fromOrder: stale.fromOrder, toOrder: stale.toOrder, rows: [stale], fromOriginals: true }
 
   const newest = rows.length > 0 ? Math.max(...rows.map((r) => r.toOrder)) + 1 : 0

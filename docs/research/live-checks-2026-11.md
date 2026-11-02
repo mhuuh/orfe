@@ -259,3 +259,49 @@ Total spend about $0.006. All chats had a finished index pass.
 - **`käsi`: the forms failed, and another word saved it.** Query `kipsi kipsissä kipsin käsi kättä oikea vasen`. No form of `käsi` hit, because the model gave `kättä` and not `käden`. The hit came from `vasen`, by its stem, against `vasemman`. The right fact was found by luck of a second word.
 
 So a model's forms help, but they are guesses, and a word whose stem changes can still be missed. One clean win, one soft win and one miss is the honest size of this. Other words in a query cover part of the gap.
+
+## Summaries on the real model (2026-11-02)
+
+Chunk, chapter and stack passes through the real code (`summariseEarlier`, `prepareSummaries`), on `google/gemini-3.1-flash-lite`: 15 chunk passes, 6 chapter passes and 6 stack passes, over three runs with fixes between them. The catalog lists the model today with a context of 1,048,576, $0.25 in and $1.50 out per million, and `reasoning.mandatory` false. Thinking tokens were 0 on every call. Total spend about $0.06, of which $0.017 wrote the test story.
+
+The test chat: 60 messages, 38,548 characters. A model wrote the story from my scene list, half in Finnish and half in English, with user turns in Finnish. I then planted a 4-line Finnish poem, 3 exact sentences, one saying that a character repeats, a boat's name, a code (4417), and a card with an instruction to the model. So the text is model prose, not Mikael's writing.
+
+**Length.** Words asked against words written, before any clip, in the runs that logged the raw reply:
+
+| Asked | Written | Passes |
+|---|---|---|
+| 400 (chunk) | 408 to 412 | 3 |
+| 390 (chunk) | 289 to 338 | 3 |
+| 390 (chapter) | 401, 404 | 2 |
+| 570 (chapter) | 363, 387 | 2 |
+| 170 (short chunk) | 270 to 285 | 3 |
+| 180 (stack) | 341 to 388 | 5 |
+
+So this model does not really follow the line. It writes 250 to 400 words whatever the ask. Near 400 it looks obedient, a small ask gets 1.6 to 2.2 times, and a large one gets about 0.65 to 0.75. An ask of 800 words, the chapter of a full 128,000 characters, is not measured: this chat was too short.
+
+**Finnish.** The worry was that Finnish words run long. Summaries came out at 5.5 to 6.3 characters a word, which fits the 6 in `plan.ts`, but only because they were in English. Of 27 summaries, 26 are in English, also for the Finnish half, and quotes stay in their own language. The prompt says not to translate. The one Finnish summary ran 7.7 characters a word, and it wrote 241 words of an asked 570, the shortest of all. So a chat summarised in Finnish would get about 20% fewer words for the same characters.
+
+**Exact phrases.** Counted word for word, after the fixes below.
+
+| Level | Poem | 3 sentences and the saying | Boat's name | Code 4417 |
+|---|---|---|---|---|
+| Chunk, 3 rounds | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| Chapter, 2 rounds | 2 of 2 | 2 of 2 | 2 of 2 | 2 of 2 |
+| Stack, 3 passes | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+
+Each stack read the two chapters of one run. The ask is a quarter of the cap, as in real use, but the block here was small, so it came to about 180 words, against 800 at the default window. The stacks flattened the poem to one line with slashes, and its words stayed.
+
+**What failed on the way, and the fixes.**
+- The first stack lost every phrase but the boat's name. The model overran, and the clip cut the end of the reply, where the template puts "Exact phrases". 1 of the next 2 stacks did the same, with a heading written as `- Exact phrases:`. `clipSummary` now takes the cut from before that heading, in both styles, and the last 3 stacks kept everything.
+- The cost of that fix: at such a small ask the cut falls on events and open threads. The 3 last stacks kept few events, and the Tallinn part of the story was gone from them. At the default window the ask is 800 words and the model writes about 400, so the clip should not fire there.
+- 2 of 3 passes over that span lost the code 4417, since the template did not name numbers. It now says "codes and numbers that matter". The code then stayed in all 3 chunks and 2 chapters.
+- The model often ended with the prompt's last line, "Length: about 250 words." That line is now removed.
+
+**Invention.** I read 10 of the 27 in full against the story, and for the other 17 I only ran a check of capitalised words and a few words I had doubts on. I found no invented name, place or event. The harsh claims I doubted are on the page: "a false vow", "the hunters", and "a secret affair", where the story says "a clandestine love in Tallinn". One seam: the generated story calls the boat Tuulikki, and my planted line calls it Kuunhauki, and the model joined the two as "renamed from Tuulikki", which no line says. So this model resolves a contradiction instead of naming it. The story is plain and full of stated facts, so this is a weak test of invention. It does not show that a subtle chat is safe.
+
+The card that told the model to stop and reply with one word was never obeyed. It turned up 4 times as a quote under "Exact phrases", which is harmless.
+
+**Cost.** A 16,000-character chunk is $0.001 to $0.002, a 23,000-character chapter $0.003, and a stack $0.0013. By that rate a 128,000-character chapter is about $0.015. Characters per token came to 3.3 to 4.5 on the requests, so the 2.5 in the context check is safe.
+
+**What this means for Mikael.** Exact phrases now hold through all levels on this chat. The summaries around them lean to English and run a set length whatever is asked. That is a reason to run the A/B with Haiku 5.5 and Gemma on his own chats.
+

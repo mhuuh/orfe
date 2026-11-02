@@ -122,7 +122,7 @@ const send = async (model = A, words = 'go on') => {
   await prepareSummaries(id)
 }
 const system = (i: number) => main.at(i)?.messages[0].content ?? ''
-const rows = () => summaries.list(id)
+const rows = async () => (await summaries.list(id)).sort((a, b) => a.fromOrder - b.fromOrder)
 const makeCold = () => storage.mutateConversation(id, (c) => ({ lastRequest: c.lastRequest && { ...c.lastRequest, at: 0 } }))
 const chat = async () => (await storage.getConversation(id))!
 
@@ -840,6 +840,42 @@ describe('the summary model', () => {
     const out = clipSummary('word '.repeat(100), 100)
     expect(out.length).toBeLessThanOrEqual(151)
     expect(out.endsWith('…')).toBe(true)
+  })
+
+  it('takes the cut from before the exact phrases, which cannot be written again', () => {
+    const events = Array.from({ length: 30 }, (_, i) => `- Event ${i}`).join('\n')
+    const reply = `### Characters and state\n- Mira\n\n### Events in order\n${events}\n\n### World facts\n- Kallioniemi\n\n### Exact phrases\n- "By salt and by silence."`
+    const out = clipSummary(reply, 100)
+    expect(out.length).toBeLessThanOrEqual(150)
+    expect(out.startsWith('### Characters and state')).toBe(true)
+    expect(out.endsWith('### Exact phrases\n- "By salt and by silence."')).toBe(true)
+  })
+
+  it('leaves no heading with nothing under it', () => {
+    const reply = `### One\n${'a'.repeat(100)}\n\n### Two\n${'b'.repeat(100)}`
+    expect(clipSummary(reply, 80)).toBe(`### One\n${'a'.repeat(100)}`)
+  })
+
+  it('clips a part of exact phrases that is itself too long', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `- "Phrase ${i}"`).join('\n')
+    const out = clipSummary(`### Events\n- One\n\n### Exact phrases\n${lines}`, 100)
+    expect(out.length).toBeLessThanOrEqual(150)
+    expect(out).toContain('### Exact phrases')
+    expect(out).toContain('"Phrase 0"')
+  })
+
+  it('finds the heading however the model writes it', () => {
+    const reply = `- Events in order:\n${'- One thing.\n'.repeat(40)}\n- World facts:\n- A fact.\n\n- Exact phrases:\n- "Kept."`
+    const out = clipSummary(reply, 100)
+    expect(out.endsWith('- Exact phrases:\n- "Kept."')).toBe(true)
+    expect(out.length).toBeLessThanOrEqual(150)
+  })
+
+  it('drops the length line when a model repeats it', async () => {
+    await seed(13)
+    smallReply = async () => summaryJson('### Events\n- One.\n\nLength: about 250 words.')
+    await send()
+    expect((await rows())[0].text).toBe('### Events\n- One.')
   })
 
   it('a model that overruns gets clipped before it is stored', async () => {
