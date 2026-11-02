@@ -609,6 +609,15 @@ describe('stale rows', () => {
     expect(only.text).toBe('Stacked.')
   })
 
+  it('opens no write transaction when nothing moved, so a send never waits on a check', async () => {
+    await seed(8, 2000)
+    await held(2, 4)
+    const change = vi.spyOn(summaries, 'change')
+    await prepareSummaries(id)
+    expect(change).not.toHaveBeenCalled()
+    change.mockRestore()
+  })
+
   it('flags a summary he edited and keeps his text', async () => {
     await seed(32, 2000)
     await held(1, 32, { editedByYou: true, text: 'His words.' })
@@ -831,6 +840,20 @@ describe('the window', () => {
     await generate(id, { kind: 'reroll', messageId: early.id }, A)
     expect(system(-1)).not.toContain('Summaries of earlier messages')
     expect((await chat()).summaryBlock).toBe(c.summaryBlock)
+  })
+
+  it('a reroll far back with a rollup due does not get the stored block', async () => {
+    await seed(13)
+    await send()
+    await seed(8)
+    await send()
+    expect((await chat()).summaryBlock).not.toBeNull()
+    // Eight chunks: a rollup is due, and a plain send would hold the stored block back.
+    await db.summaries.clear()
+    await held(8, 2)
+    const early = (await storage.listMessages(id)).find((m) => m.role === 'assistant')!
+    await generate(id, { kind: 'reroll', messageId: early.id }, A)
+    expect(system(-1)).not.toContain('Summaries of earlier messages')
   })
 
   it('a broken hook leaves the send alone', async () => {
@@ -1123,6 +1146,24 @@ describe('a trim before the first row', () => {
     const left = await uncovered()
     expect(left.length).toBeGreaterThan(0)
     expect(Math.max(...left)).toBeLessThan(old[20].order)
+  })
+
+  it('leaves no hole at the floor when the floor falls inside a chunk', async () => {
+    const old = await seed(30)
+    // Chunks here are 4 messages. Order 23 is in the middle of the one from 21 to 24.
+    await storage.updateConversation(id, { windowStartMessageId: old[22].id, windowStartOrder: old[22].order })
+    smallReply = async () => new Response('{}', { status: 500 })
+    await send()
+    expect((await chat()).summaryFrom).toBe(old[22].order)
+    await seed(24)
+    await send()
+    smallReply = async () => summaryJson('Good.')
+    for (let i = 0; i < 6; i++) {
+      await seed(2)
+      await send()
+    }
+    expect(Math.min(...(await rows()).map((r) => r.fromOrder))).toBe(old[22].order)
+    expect(Math.max(...(await uncovered()))).toBeLessThan(old[22].order)
   })
 
   it('does not move the floor once it is stored', async () => {

@@ -263,6 +263,6 @@ export interface Settings {
   lastTidyResult: { at: number; text: string } | null
   summaryModel: string
   tidyModel: string
-  /** Cost of work the user did not ask for in a message: summaries and tidy runs. */
+  /** Cost of tidy runs. A summary or a digest belongs to a chat, so it goes in that chat's totals. */
   vaultUsage: Usage
 }

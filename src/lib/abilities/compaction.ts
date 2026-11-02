@@ -13,7 +13,7 @@ import {
   summaryModelOf,
   withCarried,
 } from '../compact/plan'
-import { summaries } from '../compact/store'
+import { summaries, type SummaryChange } from '../compact/store'
 import { CHAPTER_PROMPT, STACK_PROMPT, SUMMARY_PROMPT } from '../compact/template'
 import { nextTrimOrder, viewWindow } from '../context'
 import { hashText } from '../hash'
@@ -253,7 +253,7 @@ async function write(p: Pass, messages: Message[], run: Run): Promise<boolean> {
   })
   const tooLong = timed.signal.aborted
   timed.end()
-  // The provider billed this even if the reply is no use.
+  // The provider billed this even if the reply is no use. It goes in the chat's totals with reply cost, not in `vaultUsage`.
   const usage = reply.usage
   if (usage) await storage.mutateConversation(run.id, (c) => ({ totals: addUsage(c.totals, usage) }))
   if (run.signal.aborted) return false
@@ -269,11 +269,15 @@ async function write(p: Pass, messages: Message[], run: Run): Promise<boolean> {
  * holds goes: only a merge of an old backup makes one. A row with no messages left goes, so nothing
  * sends empty text to a model. Each other row's flag says if its messages moved: an edit that was
  * undone matches its hash again and clears the flag.
+ *
+ * The first look reads and hashes the whole chat, so it stays outside any write transaction: a send
+ * right after a reply must not wait for it. Only a real change opens one, and that reads afresh.
  */
 async function reconcile(id: string): Promise<void> {
-  if ((await summaries.list(id)).length === 0) return
+  const before = await summaries.list(id)
+  if (before.length === 0) return
   const nothing = spanHash([], 0, 0)
-  await summaries.change(id, (messages, rows) => {
+  const changeFor = (messages: Message[], rows: Summary[]): SummaryChange => {
     const gone = (a: Summary): boolean =>
       spanHash(messages, a.fromOrder, a.toOrder) === nothing ||
       rows.some((b) => b !== a && b.fromOrder <= a.fromOrder && a.toOrder <= b.toOrder && (b.level > a.level || (b.level === a.level && b.id < a.id)))
@@ -283,7 +287,9 @@ async function reconcile(id: string): Promise<void> {
       remove: rows.filter(gone).map((r) => r.id),
       put: kept.filter((r) => r.stale !== stale.has(r.id)).map((r) => ({ ...r, stale: stale.has(r.id) })),
     }
-  })
+  }
+  const { remove, put } = changeFor(await storage.listMessages(id), before)
+  if (remove?.length || put?.length) await summaries.change(id, changeFor)
 }
 
 /** How far a run reaches. */
@@ -304,18 +310,20 @@ interface Reach {
  * - Ahead of the start, only whole chunks. The last span is still growing, and a pass at each reply
  *   would give a row of tiny summaries.
  * - History from before compaction began waits for Mikael's tap. Nothing here goes below
- *   `summaryFrom`, or below the oldest summary if the tap reached further. The tap goes newest
+ *   `summaryFrom`, or below the oldest summary if the tap reached further. Spans start at that
+ *   floor, or the one that crosses it would count as older and stay a hole. The tap goes newest
  *   first, so a stop leaves no gap that a later run would take for a late chunk.
  * - A span that failed too often stays a hole, and the run goes on with the next.
  */
 function nextChunk(id: string, messages: Message[], rows: Summary[], { start, cut, from, all }: Reach): { fromOrder: number; toOrder: number } | null {
   const floor = all ? -Infinity : Math.min(from, ...rows.map((r) => r.fromOrder))
-  const usable = (s: { fromOrder: number }): boolean => s.fromOrder >= floor && !isSkipped(id, chunkKey(s))
-  const late = (start === null ? [] : chunkSpans(messages, rows, start)).filter(usable)
+  const reachable = messages.filter((m) => m.order >= floor)
+  const usable = (s: { fromOrder: number }): boolean => !isSkipped(id, chunkKey(s))
+  const late = (start === null ? [] : chunkSpans(reachable, rows, start)).filter(usable)
   if (all) return late.at(-1) ?? null
   if (late.length > 0) return late[0]
   if (cut === null) return null
-  return chunkSpans(messages, rows, cut).slice(0, -1).find(usable) ?? null
+  return chunkSpans(reachable, rows, cut).slice(0, -1).find(usable) ?? null
 }
 
 /** What comes next, in the order the plan needs: a redo, then a rollup, then a chunk. Null: nothing to do. */

@@ -91,7 +91,8 @@ async function beforeSend(plan: SendPlan): Promise<string | null> {
   const waits = dueRollup(c.id, rows, plan.setting.mode === 'tokens' ? plan.setting.limit : null, plan.messages) !== null
   // After that check, so that a skipped rollup on its retry does not hold the block back.
   if (plan.cold) retrySkipped(c.id)
-  if (waits) return c.summaryBlock
+  // A reroll stores nothing and must not read the stored block: that holds what came after its cut.
+  if (waits && !plan.local) return c.summaryBlock
   const block = renderBlock(startOrder === null ? [] : rows.filter((r) => r.fromOrder < startOrder))
   if (!plan.local && block !== c.summaryBlock) await storage.mutateConversation(c.id, () => ({ summaryBlock: block }))
   return block
