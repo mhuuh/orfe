@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { storage } from '../lib/storage'
 import { fetchKeyInfo } from '../lib/openrouter'
-import { summaryProblem } from '../lib/abilities/compaction'
+import { chooseDefaultSummaryModel, summaryProblem } from '../lib/abilities/compaction'
 import { exportBackup, importBackup, requestPersist, shareBackup } from '../lib/backup'
 import type { Settings as SettingsT } from '../lib/types'
 import { Sheet } from './Sheet'
@@ -265,7 +265,8 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
         current={settings[picking ?? 'defaultModel']}
         onClose={() => setPicking(null)}
         onPick={(m) => {
-          if (picking) void storage.setSettings({ [picking]: m.id })
+          if (picking === 'summaryModel') void chooseDefaultSummaryModel(m.id)
+          else void storage.setSettings({ defaultModel: m.id })
           setPicking(null)
         }}
       />

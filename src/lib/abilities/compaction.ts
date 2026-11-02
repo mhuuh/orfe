@@ -1,5 +1,5 @@
 import { fallbackModelInfo, getCatalog, type ModelInfo } from '../catalog'
-import { chunkKey, clearFailure, dueRollup, floorOf, isSkipped, noteFailure, redoDue, rowsKey, skippedSpans } from '../compact/ability'
+import { chunkKey, clearFailure, clearFailures, dueRollup, floorOf, isSkipped, noteFailure, redoDue, rowsKey, skippedSpans } from '../compact/ability'
 import {
   askedChars,
   chunkSpans,
@@ -414,6 +414,28 @@ export const prepareSummaries = (conversationId: string, busy: () => boolean = (
 
 /** "Summarise earlier messages": everything before the window start, with no limit on passes. */
 export const summariseEarlier = (conversationId: string): Promise<void> => begin(conversationId, true, () => false)
+
+/**
+ * This chat's summary model. The default needs no row of its own, so it stays the default if that
+ * changes. A real change clears the chat's failure counts, so he can retry a skipped span at once.
+ */
+export async function chooseSummaryModel(conversationId: string, model: string): Promise<void> {
+  const settings = await storage.getSettings()
+  const before = await storage.getConversation(conversationId)
+  await storage.mutateConversation(conversationId, () => ({ summaryModel: model === settings.summaryModel ? null : model }))
+  if (!before || summaryModelOf(before, settings) === model) return
+  clearFailures(conversationId)
+  setState(conversationId, { skipped: 0 })
+}
+
+/** The summary model in Settings. A real change clears the counts of every chat. A chat with its own model loses only some tries. */
+export async function chooseDefaultSummaryModel(model: string): Promise<void> {
+  const { summaryModel } = await storage.getSettings()
+  await storage.setSettings({ summaryModel: model })
+  if (model === summaryModel) return
+  clearFailures()
+  for (const id of states.keys()) setState(id, { skipped: 0 })
+}
 
 /** Stops a chat's run. A pass in flight is dropped. */
 export function stopSummaries(conversationId: string): void {

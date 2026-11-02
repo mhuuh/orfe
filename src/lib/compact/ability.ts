@@ -28,6 +28,12 @@ export const isSkipped = (conversationId: string, span: string): boolean => (fai
 
 export const skippedSpans = (conversationId: string): number => [...(failures.get(conversationId)?.values() ?? [])].filter((n) => n >= MAX_TRIES).length
 
+/** A new summary model may take what the old one refused, so each span starts over. No id: every chat. */
+export function clearFailures(conversationId?: string): void {
+  if (conversationId === undefined) failures.clear()
+  else failures.delete(conversationId)
+}
+
 /** Each skipped span gets one more try at a cold moment, so a span that stays refused costs one pass per pause, not one per reply. */
 function retrySkipped(conversationId: string): void {
   const spans = failures.get(conversationId)

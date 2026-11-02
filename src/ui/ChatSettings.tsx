@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { chooseSummaryModel } from '../lib/abilities/compaction'
 import { ABILITIES, abilityOn, wantsBlock } from '../lib/abilities/registry'
 import { summaryModelOf } from '../lib/compact/plan'
 import { notes } from '../lib/notes/store'
@@ -237,6 +238,8 @@ export function ChatSettings({ open, onClose, conversationId, onNotes }: Props) 
       {shown && (
         <>
           <SummarySheet
+            // A draft that outlives a close belongs to its chat.
+            key={conversationId}
             open={open && over === 'summaries'}
             onClose={() => setOver(null)}
             conversationId={conversationId}
@@ -249,8 +252,7 @@ export function ChatSettings({ open, onClose, conversationId, onNotes }: Props) 
             onClose={() => setOver(null)}
             onPick={(m) => {
               setOver(null)
-              // The default in Settings needs no row of its own, so it stays the default if that changes.
-              void storage.mutateConversation(conversationId, () => ({ summaryModel: m.id === shown.settings.summaryModel ? null : m.id }))
+              void chooseSummaryModel(conversationId, m.id)
             }}
           />
         </>

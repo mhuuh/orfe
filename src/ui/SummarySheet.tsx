@@ -159,18 +159,20 @@ interface CardProps {
   draft: Draft | null
   /** A merge took this row. */
   gone: boolean
+  /** No draft is open anywhere. One draft at a time: a second Edit would drop the first. */
+  free: boolean
   onEdit: () => void
   onText: (text: string) => void
   onDone: () => void
 }
 
-function Card({ summary, setting, draft, gone, onEdit, onText, onDone }: CardProps) {
+function Card({ summary, setting, draft, gone, free, onEdit, onText, onDone }: CardProps) {
   const html = useMemo(() => renderMarkdown(summary.text), [summary.text])
   return (
     <li className={css.card}>
       <div className={css.line}>
         <span>{summaryLine(summary)}</span>
-        {!draft && (
+        {free && (
           <button className={css.edit} aria-label={`Edit ${summaryRange([summary])}`} onClick={onEdit}>
             Edit
           </button>
@@ -198,8 +200,6 @@ interface EditorProps {
 
 function Editor({ draft, gone, setting, onText, onDone }: EditorProps) {
   const { row, text } = draft
-  const dirty = unsaved(draft)
-  useUnsavedGate(`summary:${row.id}`, dirty)
 
   // The field grows with the text, so the word on the merge can land below the screen.
   const alert = useRef<HTMLParagraphElement>(null)
@@ -223,7 +223,7 @@ function Editor({ draft, gone, setting, onText, onDone }: EditorProps) {
         {!gone && (
           <button
             className={css.save}
-            disabled={!dirty}
+            disabled={!unsaved(draft)}
             onClick={() => {
               // If a merge got there first, the row leaves the list and this editor says so.
               void summaries.edit(row.id, text).then((saved) => saved && onDone())
@@ -247,6 +247,7 @@ interface SheetProps {
 /**
  * Every summary of a chat, oldest first, as a model reads them. Nothing about compaction is hidden.
  * Done, Back and the scrim never drop an edit, as with the fields of the chat settings. Cancel does.
+ * If a merge took the row, the draft stays through a close, under the update gate, until Discard.
  */
 export function SummarySheet({ open, onClose, conversationId, setting }: SheetProps) {
   const rows = useLiveQuery(async () => (open ? summaries.list(conversationId) : undefined), [open, conversationId])
@@ -254,19 +255,17 @@ export function SummarySheet({ open, onClose, conversationId, setting }: SheetPr
 
   const latest = useRef(draft)
   latest.current = draft
-  const save = useRef((): void => {
+  useUnsavedGate(`summaries:${conversationId}`, draft !== null && unsaved(draft))
+  const save = useRef(async (): Promise<boolean> => {
     const d = latest.current
-    latest.current = null
-    if (d && unsaved(d)) void summaries.edit(d.row.id, d.text)
+    return !d || !unsaved(d) || summaries.edit(d.row.id, d.text)
   })
   useEffect(() => {
-    if (open) return
-    save.current()
-    setDraft(null)
+    if (!open) void save.current().then((saved) => saved && setDraft(null))
   }, [open])
   useEffect(() => {
     const write = save.current
-    return () => write()
+    return () => void write()
   }, [])
 
   // Before the first read nothing is known, so no row counts as gone.
@@ -284,6 +283,7 @@ export function SummarySheet({ open, onClose, conversationId, setting }: SheetPr
               setting={setting}
               draft={mine}
               gone={mine !== null && gone}
+              free={draft === null}
               onEdit={() => setDraft({ row: s, text: s.text })}
               onText={(text) => setDraft((d) => d && { ...d, text })}
               onDone={() => setDraft(null)}

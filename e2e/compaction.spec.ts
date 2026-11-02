@@ -51,6 +51,29 @@ async function holdPasses(page: Page, how: { status?: number; waitMs?: number })
   })
 }
 
+/** Whether a waiting app update may reload the page now. */
+const idle = (page: Page): Promise<boolean> =>
+  page.evaluate(async () => {
+    const url = '/orfe/src/lib/appUpdate.ts'
+    return ((await import(/* @vite-ignore */ url)) as typeof import('../src/lib/appUpdate')).isIdle()
+  })
+
+/** An old chat with summaries, and their sheet open. */
+async function openRows(page: Page, api: Api) {
+  await signIn(page)
+  await reply(page, api, 'Hello')
+  await fillChat(page, 60)
+  await oldChat(page)
+  const settings = await openChat(page)
+  await settings.getByRole('button', { name: 'Summarise', exact: true }).click()
+  // The run is over when neither its Stop nor the tap is left, so the rows hold still.
+  await expect(settings.getByRole('button', { name: /^\d+ summar/ })).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Stop' })).toHaveCount(0)
+  await expect(settings.getByRole('button', { name: 'Summarise', exact: true })).toHaveCount(0)
+  await settings.getByRole('button', { name: /^\d+ summar/ }).click()
+  return { settings, sheet: page.getByRole('dialog', { name: 'Summaries' }) }
+}
+
 const system = (b: ChatBody): string => String(b.messages[0].content)
 
 async function reply(page: Page, api: Api, text: string): Promise<void> {
@@ -214,3 +237,67 @@ test('Done keeps an edit', async ({ page, api }) => {
   await settings.getByRole('button', { name: /^\d+ summar/ }).click()
   await expect(page.getByRole('dialog', { name: 'Summaries' }).getByText('Kept by Done.')).toBeVisible()
 })
+
+test('while a draft is open, no other row can take it, and Edit comes back after', async ({ page, api }) => {
+  const { sheet } = await openRows(page, api)
+  const edits = sheet.getByRole('button', { name: /^Edit/ })
+  const rows = await edits.count()
+  expect(rows).toBeGreaterThan(1)
+
+  await edits.first().click()
+  await sheet.getByRole('textbox').fill('My unsaved words.')
+  await expect(edits).toHaveCount(0)
+  await expect(sheet.getByRole('textbox')).toHaveValue('My unsaved words.')
+
+  await sheet.getByRole('button', { name: 'Cancel' }).click()
+  await expect(edits).toHaveCount(rows)
+
+  await edits.last().click()
+  await sheet.getByRole('textbox').fill('Saved words.')
+  await sheet.getByRole('button', { name: 'Save' }).click()
+  await expect(edits).toHaveCount(rows)
+  await expect(sheet.getByText('Saved words.')).toBeVisible()
+})
+
+test('the gate holds while a draft is open, and Back saves it and lets go', async ({ page, api }) => {
+  const { settings, sheet } = await openRows(page, api)
+  await sheet.getByRole('button', { name: /^Edit/ }).first().click()
+  await sheet.getByRole('textbox').fill('Kept by Back.')
+  await expect.poll(() => idle(page)).toBe(false)
+  await page.goBack()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(() => idle(page)).toBe(true)
+  await settings.getByRole('button', { name: /^\d+ summar/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Summaries' }).getByText('Kept by Back.')).toBeVisible()
+})
+
+test('a draft that a merge took stays through a close, under the gate, until Discard', async ({ page, api }) => {
+  const { settings, sheet } = await openRows(page, api)
+  await sheet.getByRole('button', { name: /^Edit/ }).first().click()
+  await sheet.getByRole('textbox').fill('Words with no row.')
+  await page.evaluate(async () => {
+    const stored = '/orfe/src/lib/storage.ts'
+    const compact = '/orfe/src/lib/compact/store.ts'
+    const { newId, storage } = (await import(/* @vite-ignore */ stored)) as typeof import('../src/lib/storage')
+    const { summaries } = (await import(/* @vite-ignore */ compact)) as typeof import('../src/lib/compact/store')
+    const [chat] = await storage.listConversations()
+    await summaries.change(chat.id, (_messages, rows) => ({
+      remove: rows.map((r) => r.id),
+      put: [{ ...rows[0], id: newId(), level: 1, fromOrder: 1, toOrder: 50, text: 'Merged chapter.' }],
+    }))
+  })
+  await expect(sheet.getByRole('alert')).toBeVisible()
+  await sheet.getByRole('button', { name: 'Close' }).click()
+  await expect(sheet).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(await idle(page)).toBe(false)
+
+  await settings.getByRole('button', { name: /^\d+ summar/ }).click()
+  const again = page.getByRole('dialog', { name: 'Summaries' })
+  await expect(again.getByRole('textbox')).toHaveValue('Words with no row.')
+  await expect(again.getByRole('alert')).toBeVisible()
+  await again.getByRole('button', { name: 'Discard' }).click()
+  await expect(again.getByRole('textbox')).toHaveCount(0)
+  await expect.poll(() => idle(page)).toBe(true)
+})
+

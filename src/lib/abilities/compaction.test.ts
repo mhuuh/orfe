@@ -9,6 +9,8 @@ import { deleteChat, deleteMessage, editMessage, generate, restoreChat, restoreM
 import { db, newId, storage } from '../storage'
 import type { Message, Summary } from '../types'
 import {
+  chooseDefaultSummaryModel,
+  chooseSummaryModel,
   clipSummary,
   compactionAbility,
   PASS_MS,
@@ -1156,6 +1158,56 @@ describe('a span that always fails', () => {
     expect((await chat()).summaryBlock).toContain('A chapter.')
   })
 
+  /** A skipped span that only the first model refuses. */
+  async function skippedByOne(): Promise<{ m: Message; seen: { refused: number } }> {
+    const { m, seen } = await refusedChat()
+    await untilSkipped(seen)
+    smallReply = async (b) => {
+      if (b.model === 'google/gemini-3.1-flash-lite' && b.messages[1].content.includes('FORBIDDEN')) {
+        seen.refused++
+        return refusal()
+      }
+      return summaryJson('Good.')
+    }
+    return { m, seen }
+  }
+  const holds = async (m: Message) => (await rows()).some((r) => r.fromOrder <= m.order && m.order <= r.toOrder)
+
+  it('a new model for the chat clears the count, so the tap tries the span at once', async () => {
+    const { m, seen } = await skippedByOne()
+    expect(summaryState(id).skipped).toBe(1)
+    await chooseSummaryModel(id, 'c/other-model')
+    expect((await chat()).summaryModel).toBe('c/other-model')
+    expect(summaryState(id).skipped).toBe(0)
+    await summariseEarlier(id)
+    expect(await holds(m)).toBe(true)
+    expect(seen.refused).toBe(3)
+  })
+
+  it('a new default clears the count too, for a chat that follows it', async () => {
+    const { m } = await skippedByOne()
+    await chooseDefaultSummaryModel('c/other-model')
+    expect((await storage.getSettings()).summaryModel).toBe('c/other-model')
+    expect(summaryState(id).skipped).toBe(0)
+    await summariseEarlier(id)
+    expect(await holds(m)).toBe(true)
+  })
+
+  it('picking the default for a chat clears its own row', async () => {
+    await storage.updateConversation(id, { summaryModel: 'c/other-model' })
+    await chooseSummaryModel(id, (await storage.getSettings()).summaryModel)
+    expect((await chat()).summaryModel).toBeNull()
+  })
+
+  it('picking the model it already has clears nothing', async () => {
+    const { seen } = await refusedChat()
+    await untilSkipped(seen)
+    await chooseSummaryModel(id, (await storage.getSettings()).summaryModel)
+    expect(summaryState(id).skipped).toBe(1)
+    await chooseDefaultSummaryModel((await storage.getSettings()).summaryModel)
+    expect(summaryState(id).skipped).toBe(1)
+  })
+
   it('a dropped reply counts too, so a pass that can never land stops', async () => {
     await seed(40, 2000)
     const list = await held(8, 4)
@@ -1218,4 +1270,3 @@ describe('off means off', () => {
     expect(small[1].model).toBe('c/own-model')
   })
 })
-
