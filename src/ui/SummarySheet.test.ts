@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Summary } from '../lib/types'
-import { overCap, shownRows, summaryCount, summaryLine, summaryRange } from './SummarySheet'
+import { overCap, ownWordsOverCap, shownRows, summaryCount, summaryLine, summaryRange } from './SummarySheet'
 
 const row = (over: Partial<Summary> = {}): Summary => ({
   id: 's',
@@ -27,6 +27,10 @@ describe('summary words', () => {
     expect(summaryLine(row())).toBe('Messages 1 to 40 · chunk')
     expect(summaryLine(row({ level: 1 }))).toBe('Messages 1 to 40 · chapter')
     expect(summaryLine(row({ level: 3, editedByYou: true, stale: true }))).toBe('Messages 1 to 40 · condensed · your edit · messages changed')
+  })
+
+  it('a rollup says it holds his words, and does not call the model text his', () => {
+    expect(summaryLine(row({ level: 1, editedByYou: true, carried: 'mine' }))).toBe('Messages 1 to 40 · chapter · holds your words')
   })
 })
 
@@ -58,5 +62,17 @@ describe('overCap', () => {
     const setting = { mode: 'messages', limit: 40, trimTo: 0.7 } as const
     expect(overCap('x'.repeat(19200), setting)).toBe(false)
     expect(overCap('x'.repeat(19201), setting)).toBe(true)
+  })
+})
+
+describe('ownWordsOverCap', () => {
+  const setting = { mode: 'tokens', limit: 10000, trimTo: 0.7 } as const
+
+  it('adds up his words across the rows, and only his', () => {
+    const model = row({ text: 'x'.repeat(9000) })
+    const his = row({ text: 'y'.repeat(3100), editedByYou: true })
+    const carried = row({ text: 'z'.repeat(9000), editedByYou: true, carried: 'w'.repeat(3000) })
+    expect(ownWordsOverCap([model, his], setting)).toBe(false)
+    expect(ownWordsOverCap([his, carried], setting)).toBe(true)
   })
 })

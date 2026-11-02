@@ -11,6 +11,7 @@ import {
   blockCapTokens,
   chunkSpans,
   lengthLine,
+  carriedText,
   mergedFlags,
   nextRollup,
   passParts,
@@ -192,6 +193,24 @@ describe('passParts', () => {
     expect(got.parts[0]).not.toMatch(/written by the user/)
     expect(got.parts[1]).toMatch(/written by the user/)
     expect(got.chars).toBe(6)
+  })
+
+  it('a rollup that holds his words is not marked as all his', () => {
+    const got = passParts(messages, [sum('a', 1, 1, 2, 'model text', { editedByYou: true, carried: 'his' })], false)
+    expect(got.parts[0]).toContain('(holds text written by the user)')
+    expect(got.parts[0]).not.toContain('(summary written by the user)')
+  })
+})
+
+describe('carriedText', () => {
+  it('takes his edits, oldest first, and from a rollup only his part', () => {
+    const rows = [
+      sum('c', 1, 9, 10, 'a whole edit', { editedByYou: true }),
+      sum('b', 1, 5, 6, 'model text', { editedByYou: true, carried: 'carried on' }),
+      sum('a', 0, 1, 2, 'model only'),
+    ]
+    expect(carriedText(rows)).toBe('carried on\n\na whole edit')
+    expect(carriedText([rows[2]])).toBeNull()
   })
 })
 

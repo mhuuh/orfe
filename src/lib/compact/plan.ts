@@ -207,11 +207,33 @@ export function mergedFlags(parts: Summary[]): { editedByYou: boolean; stale: bo
   return { editedByYou: parts.some((s) => s.editedByYou), stale: parts.some((s) => s.stale) }
 }
 
+/** Stands between a model's text and Mikael's in a rollup. */
+export const CARRIED_LINE = 'Written by the user, word for word:'
+
+/** His words in these rows, oldest first. A rollup gives the part it carries. Null: there are none. */
+export function carriedText(rows: Summary[]): string | null {
+  const his = [...rows]
+    .sort(byAge)
+    .filter((s) => s.editedByYou)
+    .map((s) => (s.carried ?? s.text).trim())
+    .filter((t) => t !== '')
+  return his.length > 0 ? his.join('\n\n') : null
+}
+
+/**
+ * The text of a rollup. His words go after the model's, whole, because a summary has no history
+ * and a model's text keeps only his facts. They come after the clip, so a clip can't reach them.
+ * They count toward the block like any text. When they fill it, the sheet warns and nothing cuts.
+ */
+export const withCarried = (text: string, carried: string | null): string => (carried === null ? text : `${text.trimEnd()}\n\n${CARRIED_LINE}\n\n${carried}`)
+
 /**
  * The parts of one summary pass, oldest first, each with a heading that names its range.
  * `fromOriginals` (a chunk or a chapter): the messages of each summary, as `role: text`, except that a
- * summary Mikael edited goes in as his text, marked as written by the user, so his edit carries over.
- * Otherwise (a stack): the summary text of each part, his marked the same way.
+ * summary Mikael edited goes in as his text, marked as written by the user, so its facts inform the
+ * reply. `withCarried` keeps his words themselves.
+ * Otherwise (a stack): the summary text of each part, his marked the same way. A rollup that holds
+ * his words says so, since the rest of it is a model's.
  * `chars` is the source text, without headings, for `lengthLine`.
  */
 export function passParts(messages: Message[], summaries: Summary[], fromOriginals: boolean): { parts: string[]; chars: number } {
@@ -219,7 +241,8 @@ export function passParts(messages: Message[], summaries: Summary[], fromOrigina
   let chars = 0
   const parts = [...summaries].sort(byAge).map((s) => {
     const mine = fromOriginals && s.editedByYou
-    const heading = `### fromOrder ${s.fromOrder}, toOrder ${s.toOrder}${s.editedByYou ? ' (summary written by the user)' : ''}`
+    const mark = s.carried !== undefined ? ' (holds text written by the user)' : s.editedByYou ? ' (summary written by the user)' : ''
+    const heading = `### fromOrder ${s.fromOrder}, toOrder ${s.toOrder}${mark}`
     if (!fromOriginals || mine) {
       chars += s.text.length
       return `${heading}\n${s.text.trim()}`

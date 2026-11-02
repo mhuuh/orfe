@@ -2,6 +2,7 @@ import { fallbackModelInfo, getCatalog, type ModelInfo } from '../catalog'
 import { chunkKey, clearFailure, clearFailures, dueRollup, floorOf, isSkipped, noteFailure, redoDue, rowsKey, skippedSpans } from '../compact/ability'
 import {
   askedChars,
+  carriedText,
   chunkSpans,
   lengthLine,
   mergedFlags,
@@ -10,6 +11,7 @@ import {
   spanHash,
   staleSummaries,
   summaryModelOf,
+  withCarried,
 } from '../compact/plan'
 import { summaries } from '../compact/store'
 import { CHAPTER_PROMPT, STACK_PROMPT, SUMMARY_PROMPT } from '../compact/template'
@@ -181,12 +183,13 @@ const isRedo = (p: Pass): boolean => p.rows.length === 1
 
 /**
  * The row a pass gives. A merge with a flagged part keeps its flag, so it must not get the hash of
- * today's text: that would clear the flag at the next run.
+ * today's text: that would clear the flag at the next run. A merge keeps Mikael's words after `text`.
  */
 function resultOf(p: Pass, run: Run, text: string, messages: Message[]): Summary {
   const redo = isRedo(p)
   const flags = redo ? { editedByYou: false, stale: false } : mergedFlags(p.rows)
   const sourceHash = flags.stale ? hashText(p.rows.map((r) => r.sourceHash).join()) : spanHash(messages, p.fromOrder, p.toOrder)
+  const carried = redo ? null : carriedText(p.rows)
   return {
     id: redo ? p.rows[0].id : newId(),
     conversationId: run.id,
@@ -194,9 +197,10 @@ function resultOf(p: Pass, run: Run, text: string, messages: Message[]): Summary
     fromOrder: p.fromOrder,
     toOrder: p.toOrder,
     sourceHash,
-    text,
+    text: withCarried(text, carried),
     model: run.model,
     ...flags,
+    ...(carried === null ? {} : { carried }),
   }
 }
 

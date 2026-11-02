@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportBackup, importBackup } from '../backup'
 import { fallbackModelInfo, resetCatalog, type ModelInfo } from '../catalog'
 import { summaries } from '../compact/store'
-import { BLOCK_MAX_TOKENS, CHUNK_CHARS, spanHash } from '../compact/plan'
+import { BLOCK_MAX_TOKENS, CARRIED_LINE, CHUNK_CHARS, spanHash } from '../compact/plan'
 import { CHAPTER_PROMPT, STACK_PROMPT, SUMMARY_PROMPT } from '../compact/template'
 import { searchIndex } from '../search/termIndex'
 import { deleteChat, deleteMessage, editMessage, generate, restoreChat, restoreMessage, sendUserMessage, setAbility, setPlain } from '../send'
@@ -657,6 +657,69 @@ describe('rollups', () => {
     expect(small[0].messages[1].content).toContain('Mira is his sister.')
     expect(small[0].messages[1].content).toContain('summary written by the user')
     expect((await rows())[0].editedByYou).toBe(true)
+  })
+
+  describe('his edit in a rollup', () => {
+    const WORDS = 'Mira is his sister, and that stays.'
+
+    it('stands word for word after the model text, under one line, when the reply leaves it out', async () => {
+      await seed(32, 2000)
+      const list = await held(8, 4)
+      await summaries.edit(list[2].id, WORDS)
+      smallReply = async () => summaryJson('The model says nothing of her.')
+      await prepareSummaries(id)
+      const [chapter] = await rows()
+      expect(chapter.text).toBe(`The model says nothing of her.\n\n${CARRIED_LINE}\n\n${WORDS}`)
+      expect(chapter).toMatchObject({ level: 1, editedByYou: true, carried: WORDS })
+    })
+
+    it('keeps two edits in their order', async () => {
+      await seed(32, 2000)
+      const list = await held(8, 4)
+      await summaries.edit(list[5].id, 'Later words.')
+      await summaries.edit(list[2].id, 'Earlier words.')
+      await prepareSummaries(id)
+      expect((await rows())[0].carried).toBe('Earlier words.\n\nLater words.')
+    })
+
+    it('a rollup of a rollup carries it on, once', async () => {
+      await seed(6, 2000)
+      await storage.updateConversation(id, { context: { mode: 'messages', limit: 200, trimTo: 0.7 } })
+      const long = 'word '.repeat(Math.ceil((BLOCK_MAX_TOKENS * 4) / 5 / 2))
+      const carrying = { editedByYou: true, carried: WORDS, text: `${long}\n\n${CARRIED_LINE}\n\n${WORDS}` }
+      await held(3, 2, { level: 1, ...carrying })
+      await db.summaries.update((await rows())[1].id, { editedByYou: false, carried: undefined, text: long })
+      await db.summaries.update((await rows())[2].id, { editedByYou: false, carried: undefined, text: long })
+      smallReply = async () => summaryJson('A short stack.')
+      await prepareSummaries(id)
+      const stacked = (await rows()).find((r) => r.level >= 2)!
+      expect(stacked.text).toBe(`A short stack.\n\n${CARRIED_LINE}\n\n${WORDS}`)
+      expect(stacked.carried).toBe(WORDS)
+    })
+
+    it('a clip cuts the model text and never his', async () => {
+      await seed(32, 2000)
+      const list = await held(8, 4)
+      const longer = `${'His own long words. '.repeat(1000)}The end.`
+      await summaries.edit(list[0].id, longer)
+      smallReply = async () => summaryJson('model '.repeat(20000))
+      await prepareSummaries(id)
+      const [chapter] = await rows()
+      expect(chapter.text.endsWith(`${CARRIED_LINE}\n\n${longer}`)).toBe(true)
+      expect(chapter.text.length).toBeLessThan(longer.length + 20000)
+    })
+
+    it('he can still edit the row, and then it is all his', async () => {
+      await seed(32, 2000)
+      const list = await held(8, 4)
+      await summaries.edit(list[2].id, WORDS)
+      await prepareSummaries(id)
+      const [chapter] = await rows()
+      await summaries.edit(chapter.id, 'All mine now.')
+      const [after] = await rows()
+      expect(after.text).toBe('All mine now.')
+      expect(after.carried).toBeUndefined()
+    })
   })
 
   it('stacks when the block is over its cap, with a fixed slot', async () => {

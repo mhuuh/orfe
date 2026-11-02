@@ -233,7 +233,13 @@ export interface Summary {
   text: string
   model: string
   stale: boolean
+  /** Mikael's words are in this row, so it is flagged and never redone. */
   editedByYou: boolean
+  /**
+   * On a rollup: his words, as they stand at the end of `text`, after the model's. Left out on a row
+   * he edited himself, where all of `text` is his.
+   */
+  carried?: string
 }
 
 export interface Settings {

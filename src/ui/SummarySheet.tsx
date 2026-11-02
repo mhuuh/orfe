@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { earlierSpans, onSummaryState, stopSummaries, summariseEarlier, summaryProblem, summaryState } from '../lib/abilities/compaction'
-import { blockCapTokens, summaryModelOf } from '../lib/compact/plan'
+import { blockCapTokens, carriedText, summaryModelOf } from '../lib/compact/plan'
 import { summaries } from '../lib/compact/store'
 import { renderMarkdown } from '../lib/markdown'
 import { storage } from '../lib/storage'
@@ -32,17 +32,22 @@ const LEVELS = ['chunk', 'chapter']
 /** "Messages 1 to 40 · chunk · your edit · messages changed". */
 export function summaryLine(s: Summary): string {
   const parts = [summaryRange([s]), LEVELS[s.level] ?? 'condensed']
-  if (s.editedByYou) parts.push('your edit')
+  if (s.carried !== undefined) parts.push('holds your words')
+  else if (s.editedByYou) parts.push('your edit')
   if (s.stale) parts.push('messages changed')
   return parts.join(' · ')
 }
 
-/** One summary over the whole block's cap: a rollup can't fix that, and his words stay. */
+/** Text over the whole block's cap. A rollup can't fix that when the text is his. */
 export function overCap(text: string, setting: ContextSetting): boolean {
   return Math.ceil(text.length / CHARS_PER_TOKEN) > blockCapTokens(setting.mode === 'tokens' ? setting.limit : null)
 }
 
+/** His own words, across the rows, fill the block. Nothing cuts them, so this is the only word on it. */
+export const ownWordsOverCap = (rows: Summary[], setting: ContextSetting): boolean => overCap(carriedText(rows) ?? '', setting)
+
 const OVER_CAP = 'This is longer than the whole summary block should be. It stays as you wrote it, and each reply costs more.'
+const OWN_OVER_CAP = 'Your own words are longer than the whole summary block should be. They stay as you wrote them, and each reply costs more.'
 
 /** What he is typing. It lives in the sheet, so a merge that takes the row can't take his words. */
 export interface Draft {
@@ -181,10 +186,7 @@ function Card({ summary, setting, draft, gone, free, onEdit, onText, onDone }: C
       {draft ? (
         <Editor draft={draft} gone={gone} setting={setting} onText={onText} onDone={onDone} />
       ) : (
-        <>
-          <div className={css.text} dangerouslySetInnerHTML={{ __html: html }} />
-          {overCap(summary.text, setting) && <p className={css.warn}>{OVER_CAP}</p>}
-        </>
+        <div className={css.text} dangerouslySetInnerHTML={{ __html: html }} />
       )}
     </li>
   )
@@ -273,6 +275,7 @@ export function SummarySheet({ open, onClose, conversationId, setting }: SheetPr
 
   return (
     <Sheet open={open} onClose={onClose} title="Summaries">
+      {rows && ownWordsOverCap(rows, setting) && <p className={`${css.warn} ${css.wide}`}>{OWN_OVER_CAP}</p>}
       <ul className={css.list}>
         {list.map((s) => {
           const mine = draft?.row.id === s.id ? draft : null

@@ -30,12 +30,13 @@ export const summaries = {
     })
   },
 
-  /** Mikael's own words. From now on a change to its messages flags this row and leaves the text. False if the row is gone. */
+  /** Mikael's own words, all of the text from now on. A change to its messages flags this row and leaves the text. False if the row is gone. */
   edit(id: string, text: string): Promise<boolean> {
     return db.transaction('rw', db.summaries, async () => {
       const row = await db.summaries.get(id)
       if (!row) return false
-      await db.summaries.put({ ...row, text, editedByYou: true })
+      const { carried: _whole, ...rest } = row
+      await db.summaries.put({ ...rest, text, editedByYou: true })
       return true
     })
   },

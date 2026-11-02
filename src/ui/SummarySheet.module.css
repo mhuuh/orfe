@@ -63,6 +63,10 @@
   font: 400 13px/20px var(--font-ui);
   color: var(--ink);
 }
+/* Above the list, on the same margins. */
+.wide {
+  margin: var(--s2) 20px 0;
+}
 
 .editor {
   margin-top: var(--s2);
