@@ -7,6 +7,8 @@ import type { Ability, AbilityCtx, StepWords } from './registry'
 
 /** Characters of note text in one notes_read page. */
 const PAGE_CHARS = 8000
+/** Reads in one run, as with history_read. A round has no limit on calls, and each result stays whole in the reply. */
+export const MAX_NOTE_READS = 8
 const SEARCH_LIMIT = 10
 /** Characters of note text that a notes_edit result shows back. */
 const SHOWN_CHARS = 300
@@ -193,6 +195,9 @@ async function lookup(given: string, page: number, ctx: AbilityCtx): Promise<str
 }
 
 async function read(a: Args, ctx: AbilityCtx): Promise<string> {
+  if (ctx.callsMade('notes_read') >= MAX_NOTE_READS) {
+    return `Error: This reply has used all ${MAX_NOTE_READS} of its note reads. Answer now with what you found.`
+  }
   // A [[link]] from a note body works as a path.
   const given = (word(a.path) ?? '').trim().replace(/^\[\[(.*)\]\]$/s, '$1')
   const page = pageOf(a)

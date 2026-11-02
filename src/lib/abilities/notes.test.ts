@@ -10,7 +10,7 @@ import { db, storage } from '../storage'
 import { CAPABILITY_NOTE, systemFor } from '../system'
 import type { Note, ToolPart } from '../types'
 import { historyAbility } from './history'
-import { notesAbility } from './notes'
+import { MAX_NOTE_READS, notesAbility } from './notes'
 import { UNCHECKED } from './outcome'
 import { describeStep, setAbilitiesForTest, toolsFor, type AbilityCtx } from './registry'
 
@@ -571,6 +571,29 @@ const note = (shelf: string, path: string, description = `About ${path}`): Note 
   supersedes: null,
   updatedAt: 0,
   deletedAt: null,
+})
+
+describe('reads in one reply', () => {
+  const made = (n: number): AbilityCtx => ({ ...ctx(), callsMade: (name) => (name === 'notes_read' ? n : 0) })
+
+  it('stops at 8 pages, with a refusal that says what to do', async () => {
+    await put('chat/a')
+    expect(MAX_NOTE_READS).toBe(8)
+    expect(await notesAbility.run('notes_read', { path: 'chat/a' }, made(7))).toContain('Body text.')
+    const out = await notesAbility.run('notes_read', { path: 'chat/a' }, made(8))
+    expect(out).toBe('Error: This reply has used all 8 of its note reads. Answer now with what you found.')
+  })
+
+  it('counts a listing too: a listing is a page', async () => {
+    await put('chat/a')
+    expect(await notesAbility.run('notes_read', {}, made(8))).toMatch(/^Error: This reply has used all 8/)
+  })
+
+  it('leaves searches and writes alone', async () => {
+    await put('chat/a')
+    expect(await notesAbility.run('notes_search', { query: 'Body' }, made(8))).toMatch(/^Found 1 note/)
+    expect(await notesAbility.run('notes_write', { path: 'chat/b', description: 'd', body: 'b' }, made(8))).toMatch(/^Wrote/)
+  })
 })
 
 describe('buildIndex', () => {
