@@ -58,8 +58,10 @@ async function parse(file: Blob): Promise<BackupFile> {
 }
 
 /**
- * Merge adds the file's rows by id and keeps the rest; settings on the phone stay as they are.
- * Replace makes each table in the file match it; tables the file lacks stay. Both keep this phone's key. `added` counts rows that were new here.
+ * Merge only adds. It writes the rows whose id is not on this phone, and a row the phone has stays
+ * as it is, because the file's copy is older and messages have no history to go back to. Settings on
+ * the phone stay too.
+ * Replace makes each table in the file match it; tables the file lacks stay. Both keep this phone's key. `added` counts the rows written.
  * Refused while a reply runs: a Replace would take its message away, and a reply that waits for an OK would then hang.
  */
 export async function importBackup(file: Blob, mode: 'merge' | 'replace'): Promise<{ added: number }> {
@@ -84,13 +86,13 @@ export async function importBackup(file: Blob, mode: 'merge' | 'replace'): Promi
       if (mode === 'replace') await t.clear()
       if (rows.length === 0) continue
       const keyPath = t.schema.primKey.keyPath as string
+      let fresh = rows
       if (mode === 'merge') {
         const have = await t.bulkGet(rows.map((r) => (r as Record<string, unknown>)[keyPath] as string))
-        added += have.filter((h) => h === undefined).length
-      } else {
-        added += rows.length
+        fresh = rows.filter((_, i) => have[i] === undefined)
       }
-      await t.bulkPut(rows)
+      added += fresh.length
+      await t.bulkPut(fresh)
     }
     return { added }
   })

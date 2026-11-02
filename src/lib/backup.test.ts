@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { backupDue, exportBackup, importBackup } from './backup'
 import { fallbackModelInfo } from './catalog'
+import { notes, YOU } from './notes/store'
 import { searchIndex } from './search/termIndex'
 import { generate, isGenerating, stop } from './send'
 import { db, storage } from './storage'
@@ -59,6 +60,81 @@ describe('backup', () => {
     const file = await exportBackup()
     await storage.deleteConversation(a.id)
     expect((await importBackup(file, 'merge')).added).toBe(1)
+  })
+
+  describe('merge against newer rows on the phone', () => {
+    const edit = (newText: string, expectedVersion: number) =>
+      notes.edit({ path: 'shared/poem', conversationId: 'x' }, { newText, expectedVersion }, YOU)
+
+    async function poem() {
+      const r = await notes.write({ path: 'shared/poem', conversationId: 'x' }, { body: 'line one', description: 'd' }, YOU)
+      if (!('ok' in r)) throw new Error(r.refused)
+      return r.ok
+    }
+
+    it('keeps a newer message: a reroll has no other copy', async () => {
+      const chat = await storage.createConversation({ title: 'A' })
+      const old = { id: 'v1', content: [{ type: 'text' as const, text: 'old' }], status: 'done' as const, createdAt: 1 }
+      const m = await storage.appendMessage(chat.id, 'assistant', old)
+      const file = await exportBackup()
+      const newer = { ...old, id: 'v2', content: [{ type: 'text' as const, text: 'new' }] }
+      await storage.mutateMessage(m.id, (x) => ({ ...x, versions: [...x.versions, newer], activeVersion: 1 }))
+      const before = await db.messages.get(m.id)
+
+      await importBackup(file, 'merge')
+
+      expect(await db.messages.get(m.id)).toEqual(before)
+    })
+
+    it('keeps a newer note, the whole revision chain and the protected flag', async () => {
+      const n = await poem()
+      const file = await exportBackup()
+      await edit('line two, added later', n.version)
+      await notes.setProtected(n.id, true, YOU)
+      const note = await notes.get(n.id)
+      const revs = await notes.revisions(n.id)
+
+      await importBackup(file, 'merge')
+
+      expect(await notes.get(n.id)).toEqual(note)
+      expect(note?.protected).toBe(true)
+      expect(note?.body).toContain('line two, added later')
+      expect(await notes.revisions(n.id)).toEqual(revs)
+      expect(new Set(revs.map((r) => r.version)).size).toBe(revs.length)
+    })
+
+    it('keeps newer chat fields', async () => {
+      const chat = await storage.createConversation({ title: 'Old title' })
+      const file = await exportBackup()
+      await storage.updateConversation(chat.id, { title: 'New title' })
+      await importBackup(file, 'merge')
+      expect((await storage.getConversation(chat.id))?.title).toBe('New title')
+    })
+
+    it('brings back a chat that was deleted on the phone, and leaves the others alone', async () => {
+      const gone = await storage.createConversation({ title: 'Gone' })
+      const kept = await storage.createConversation({ title: 'Kept' })
+      await storage.appendMessage(gone.id, 'user', { id: 'v', content: [{ type: 'text', text: 'hi' }], status: 'done', createdAt: 1 })
+      const file = await exportBackup()
+      await storage.deleteConversation(gone.id)
+      await storage.updateConversation(kept.id, { title: 'Kept, later' })
+
+      const { added } = await importBackup(file, 'merge')
+
+      expect(added).toBe(2) // the chat and its message
+      expect((await storage.getConversation(gone.id))?.title).toBe('Gone')
+      expect(await storage.listMessages(gone.id)).toHaveLength(1)
+      expect((await storage.getConversation(kept.id))?.title).toBe('Kept, later')
+    })
+
+    it('counts what it wrote and nothing else', async () => {
+      const n = await poem()
+      const chat = await storage.createConversation({ title: 'A' })
+      const file = await exportBackup()
+      await edit('more', n.version)
+      await storage.updateConversation(chat.id, { title: 'B' })
+      expect((await importBackup(file, 'merge')).added).toBe(0)
+    })
   })
 
   it('replace removes rows that are not in the file', async () => {
