@@ -354,3 +354,4 @@ The review tightened the check. A merge must now keep each note's lines in their
 
 So the strict check has now passed three real merges, and it still has not fired on a real model. `max_tokens` went up from 6,000 to 9,000, since a reply cut short loses all its actions. Only what comes back is paid for.
 
+After this run the re-review closed one more hole: each note must now stand as one unbroken run in the merge, so two poems can't be zipped line by line. All three real merges still pass that rule, by the unit tests. The prompt line changed with it, and no real run has used the new line yet.

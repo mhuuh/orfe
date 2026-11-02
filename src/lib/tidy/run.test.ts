@@ -572,8 +572,37 @@ describe('a merge holds every line', () => {
     expect(holdsEveryLine(`A second note\n\n${POEM}`, [POEM, 'A second note'])).toBe(true)
   })
 
-  it('two notes may weave together, as long as each keeps its order', () => {
-    expect(holdsEveryLine('One\nA\nTwo\nB', ['One\nTwo', 'A\nB'])).toBe(true)
+  it('fails on two poems zipped line by line, with or without a stanza break', () => {
+    const a = 'a1\na2\na3'
+    const b = 'b1\nb2\nb3'
+    expect(holdsEveryLine('a1\nb1\na2\nb2\na3\nb3', [a, b])).toBe(false)
+    expect(holdsEveryLine('a1\nb1\na2\nb2\n\na3\nb3', [a, b])).toBe(false)
+  })
+
+  it('fails on one note dropped into the middle of another', () => {
+    expect(holdsEveryLine('One\nA\nTwo', ['One\nTwo', 'A'])).toBe(false)
+  })
+
+  it('fails on a blank line added inside a stanza', () => {
+    expect(holdsEveryLine('a\n\nb', ['a\nb'])).toBe(false)
+  })
+
+  it('a blank line between two whole notes is fine', () => {
+    expect(holdsEveryLine('a\nb\n\nc\nd', ['a\nb', 'c\nd'])).toBe(true)
+  })
+
+  it('two copies of one note need stand only once', () => {
+    expect(holdsEveryLine(POEM, [POEM, POEM])).toBe(true)
+  })
+
+  it('refrains in two notes stay true', () => {
+    expect(holdsEveryLine('R\nx\nR\ny\nR', ['R\nx\nR', 'R\ny\nR'])).toBe(true)
+    expect(holdsEveryLine('R\nx\nR\ny', ['R\nx', 'R\ny'])).toBe(true)
+  })
+
+  it('a line shared in the middle of two notes stands twice, each note whole', () => {
+    expect(holdsEveryLine('x\nS\ny\np\nS\nq', ['x\nS\ny', 'p\nS\nq'])).toBe(true)
+    expect(holdsEveryLine('x\nS\ny\nq', ['x\nS\ny', 'p\nS\nq'])).toBe(false)
   })
 
   it('passes the two merges a real model wrote', () => {

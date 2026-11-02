@@ -45,7 +45,7 @@ Rules:
 - A [[path]] in a note is a link. A broken link points to a path that no note holds. If one note is clearly what the link means, move that note to the link's path. If none is, leave it.
 - Near-identical paths: if the notes are two copies or two parts of one thing, propose a merge. If they are different notes, leave them or move one to a clearer path.
 - An oversized note can stay as it is.
-- A merge's "body" must hold every non-empty line of every source note, character for character, and nothing else. Keep each note's lines in their order, and keep blank lines. A line that stands twice in one note stands twice in the body. A line two notes share may stand once. Add no heading, no summary and no words of your own. The body may be at most ${MAX_BODY} characters. If you can't do all this, make no merge.
+- A merge's "body" must hold every non-empty line of every source note, character for character, and nothing else. Keep each note's lines in their order, and keep blank lines. Keep each note in one piece: no line of another note, and no new blank line, goes between its lines. Two notes may overlap: if one note ends with the lines the other starts with, those lines may stand once. A line that stands twice in one note stands twice in the body. Add no heading, no summary and no words of your own. The body may be at most ${MAX_BODY} characters. If you can't do all this, make no merge.
 - Propose a delete only for a note that is empty, or that says nothing another note does not say word for word.
 - Change only what the findings call for. If in doubt, do nothing.`
 
@@ -74,19 +74,21 @@ function tokensOf(text: string): Token[] {
   return tokens
 }
 
-/** Whether `part` stands inside `whole`, in its order, with other tokens allowed between. */
-function inOrder(part: Token[], whole: Token[]): boolean {
-  let at = 0
-  for (const t of whole) if (at < part.length && t === part[at]) at++
-  return at === part.length
+/** Whether `part` stands inside `whole` as one unbroken run. */
+function standsWhole(part: Token[], whole: Token[]): boolean {
+  for (let from = 0; from + part.length <= whole.length; from++) {
+    if (part.every((t, i) => t === whole[from + i])) return true
+  }
+  return false
 }
 
 /**
  * This is what holds a merge to Mikael's rule, that tidying may only reorganise. The prompt only
  * asks. Lines match exact to the character, so a changed space or accent fails, and a failed
  * merge is dropped. Both ways must hold:
- * - Each source stands in `merged` whole and in its order, its stanza breaks too. So a refrain
- *   stays whole. Two sources may weave together, and a line they share may stand once.
+ * - Each source stands in `merged` as one unbroken run, its stanza breaks too. So a poem can't be
+ *   reordered, cut, or zipped with another note. Two runs may overlap, so a line that ends one
+ *   source and starts the next may stand once, and two copies of a note may stand once.
  * - Each non-empty line of `merged` comes from a source, no more often than its total across
  *   them. So a merge adds nothing: no heading, no summary, no planted line.
  * Check it again at apply time: a note can change.
@@ -94,7 +96,7 @@ function inOrder(part: Token[], whole: Token[]): boolean {
 export function holdsEveryLine(merged: string, sources: string[]): boolean {
   const tokens = tokensOf(merged)
   const each = sources.map(tokensOf)
-  if (!each.every((s) => inOrder(s, tokens))) return false
+  if (!each.every((s) => standsWhole(s, tokens))) return false
   const left = new Map<string, number>()
   for (const t of each.flat()) if (t !== BREAK) left.set(t, (left.get(t) ?? 0) + 1)
   return tokens.every((t) => {
