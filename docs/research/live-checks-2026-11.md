@@ -344,3 +344,13 @@ Total spend: $0.0252, by `vaultUsage`. The `/key` usage figure lags: at the end 
 
 **What this means for Mikael.** On a small vault the strong model is careful, and it does what the rules ask. What is not tested: a real vault, Finnish poems with real letters, a run at the full size, and a model other than this one.
 
+### Third run: the strict merge check
+
+The review tightened the check. A merge must now keep each note's lines in their order, keep stanza breaks, and add no line of its own. The prompt line changed to match, so I ran the same vault once more, for $0.0141 (2,322 tokens in, 949 out).
+
+- The insect merge passed the strict check. The two real merges of run 2 pass it too.
+- This time the model did not merge the poem pair. It proposed to delete the shorter copy, since each of its lines stands in the longer one. That is a fair reading of the delete rule, and it only waits for a tap.
+- The broken link got the same move. The protected body was not in the request. The revert put every note back.
+
+So the strict check has now passed three real merges, and it still has not fired on a real model. `max_tokens` went up from 6,000 to 9,000, since a reply cut short loses all its actions. Only what comes back is paid for.
+
