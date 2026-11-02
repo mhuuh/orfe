@@ -15,6 +15,8 @@ export interface ModelInfo {
   free: boolean
   /** The model can take a tools list. */
   tools: boolean
+  /** The model always thinks first, and that thinking counts in `max_tokens`. */
+  mandatoryReasoning?: boolean
   /** True for a stand-in: the id is not in the catalog we have (not loaded yet, offline, retired). */
   unlisted?: boolean
 }
@@ -40,7 +42,7 @@ export function fallbackModelInfo(id: string): ModelInfo {
 
 // The key carries the row's shape. A row saved before `tools` sits under 'catalog' and is never read,
 // so it cannot pass as "no tools". Bump the suffix when ModelInfo changes.
-export const CATALOG_CACHE_KEY = 'catalog.v2'
+export const CATALOG_CACHE_KEY = 'catalog.v3'
 const CACHE_KEY = CATALOG_CACHE_KEY
 const MAX_AGE = 60 * 60 * 1000
 const NON_CHAT = new Set(['embeddings', 'rerank', 'decisions', 'transcription'])
@@ -73,6 +75,7 @@ export function toModelInfo(raw: RawModel): ModelInfo {
     free:
       (isZeroPrice(raw.pricing?.prompt) && isZeroPrice(raw.pricing?.completion)) || raw.id.endsWith(':free'),
     tools: raw.supported_parameters?.includes('tools') ?? false,
+    ...(raw.reasoning?.mandatory ? { mandatoryReasoning: true } : {}),
   }
 }
 

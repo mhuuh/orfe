@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { storage } from '../lib/storage'
 import { fetchKeyInfo } from '../lib/openrouter'
+import { summaryProblem } from '../lib/abilities/compaction'
 import { exportBackup, importBackup, requestPersist, shareBackup } from '../lib/backup'
 import type { Settings as SettingsT } from '../lib/types'
 import { Sheet } from './Sheet'
 import { KeySetup } from './KeySetup'
 import { ModelSheet } from './ModelSheet'
 import { ContextFields, SwitchRow } from './ChatSettings'
+import { useCatalog } from './useCatalog'
 import css from './Settings.module.css'
 
 type KeyInfo = Awaited<ReturnType<typeof fetchKeyInfo>>
@@ -23,7 +25,8 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
   const [infoError, setInfoError] = useState(false)
   const [changing, setChanging] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState<'defaultModel' | 'summaryModel' | null>(null)
+  const { models } = useCatalog()
   const [persisted, setPersisted] = useState<boolean | null>(null)
   const [backupMsg, setBackupMsg] = useState('')
   const [confirmReplace, setConfirmReplace] = useState(false)
@@ -73,7 +76,7 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
     if (!open) {
       setChanging(false)
       setConfirmRemove(false)
-      setPicking(false)
+      setPicking(null)
       setConfirmReplace(false)
       setBackupMsg('')
     }
@@ -156,11 +159,24 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
             <h3 className={css.label}>Default model</h3>
             <div className={css.row}>
               <span className={css.mono}>{settings.defaultModel}</span>
-              <button className={css.pill} onClick={() => setPicking(true)}>
+              <button className={css.pill} onClick={() => setPicking('defaultModel')}>
                 Change
               </button>
             </div>
             <div className={css.meta}>New chats start with this model.</div>
+          </section>
+
+          <section className={css.group}>
+            <h3 className={css.label}>Summary model</h3>
+            <div className={css.row}>
+              <span className={css.mono}>{settings.summaryModel}</span>
+              <button className={css.pill} aria-label="Change summary model" onClick={() => setPicking('summaryModel')}>
+                Change
+              </button>
+            </div>
+            <div className={css.meta}>
+              {summaryProblem(models.find((m) => m.id === settings.summaryModel)) ?? 'Writes summaries and history digests. A chat can pick its own.'}
+            </div>
           </section>
 
           <section className={css.group}>
@@ -244,13 +260,13 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
         </div>
       </Sheet>
       <ModelSheet
-        open={picking}
-        title="Default model"
-        current={settings.defaultModel}
-        onClose={() => setPicking(false)}
+        open={picking !== null}
+        title={picking === 'summaryModel' ? 'Summary model' : 'Default model'}
+        current={settings[picking ?? 'defaultModel']}
+        onClose={() => setPicking(null)}
         onPick={(m) => {
-          setPicking(false)
-          void storage.setSettings({ defaultModel: m.id })
+          if (picking) void storage.setSettings({ [picking]: m.id })
+          setPicking(null)
         }}
       />
     </>

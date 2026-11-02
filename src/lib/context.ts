@@ -237,3 +237,18 @@ export function viewWindow(input: Omit<PlanInput, 'cold' | 'soft'>): Plan {
   })
   return { ...plan, limit }
 }
+
+/**
+ * Where the start lands at the next trim, as far as that can be told now, or null if nothing would
+ * leave. A trim at the limit takes `1 - trimTo` of the limit off the oldest messages, however much
+ * comes before it. A window already past the limit goes down to `trimTo` of it. This plans the same
+ * walk, with a limit that gives that target, so pinned messages, dividers and the last user message
+ * follow the same rules as a real trim.
+ */
+export function nextTrimOrder(input: Omit<PlanInput, 'cold' | 'soft'>): number | null {
+  const view = viewWindow(input)
+  const { trimTo } = sane({ ...input, cold: false, soft: 1 })
+  const target = Math.max(1, Math.round(Math.min(view.size - (1 - trimTo) * view.limit, trimTo * view.limit)))
+  const plan = planWindow({ ...input, setting: { ...input.setting, limit: target * 2, trimTo: 0.5 }, cold: true, soft: 0.5 })
+  return plan.trimmed ? plan.startOrder : null
+}

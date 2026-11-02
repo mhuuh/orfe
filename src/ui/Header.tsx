@@ -1,10 +1,8 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { toolsFor } from '../lib/abilities/registry'
 import { viewWindow } from '../lib/context'
-import { stepCounter } from '../lib/normalise'
 import { storage } from '../lib/storage'
-import { systemFor } from '../lib/system'
+import { windowInput } from '../lib/system'
 import type { Message } from '../lib/types'
 import { ChatSettings, compact } from './ChatSettings'
 import { findModel, useCatalog } from './useCatalog'
@@ -57,20 +55,9 @@ export function Header({ conversationId, onMenu, onNotes }: Props) {
     ])
     if (!conv) return null
     const model = findModel(models, conv.nextModel)
-    const { system, prompt } = await systemFor(conv, model)
     const setting = conv.context ?? settings.context
-    const tools = toolsFor(conv, prompt, model)
     // Display only: the stored window, never trimmed here. Sending decides trims.
-    const view = viewWindow({
-      messages,
-      windowStartId: conv.windowStartMessageId,
-      windowStartOrder: conv.windowStartOrder,
-      setting,
-      system,
-      ratio: conv.tokenRatio,
-      overheadChars: tools?.json.length ?? 0,
-      stepChars: stepCounter({ modelId: model.id, toolsEnabled: tools !== null, plain: conv.plain }, messages),
-    })
+    const view = viewWindow(await windowInput(conv, messages, setting, model))
     const meta = headerMeta({
       turns: messages.filter((m) => m.role === 'user').length,
       size: view.size,

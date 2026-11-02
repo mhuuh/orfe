@@ -53,7 +53,7 @@ export interface RawModel {
   context_length: number
   pricing: { prompt: string; completion: string }
   architecture: { input_modalities: string[]; output_modalities: string[] }
-  reasoning?: { supported_efforts?: string[]; default_effort?: string }
+  reasoning?: { supported_efforts?: string[]; default_effort?: string; mandatory?: boolean }
   supported_parameters?: string[]
 }
 

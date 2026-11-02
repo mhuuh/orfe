@@ -23,6 +23,9 @@ describe('losesAbilities', () => {
     expect(losesAbilities(listed(false), conv({ plain: true }), null)).toBe(false)
   })
   it('is false with every ability switched off', () => {
+    expect(losesAbilities(listed(false), conv({ abilities: { notes: false, history: false, compaction: false } }), null)).toBe(false)
+  })
+  it('is false with only compaction on: it is not a tool, so it still runs', () => {
     expect(losesAbilities(listed(false), conv({ abilities: { notes: false, history: false } }), null)).toBe(false)
   })
   it('is false for a stand-in while the catalog loads: its tools are unknown', () => {

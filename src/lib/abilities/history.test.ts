@@ -811,10 +811,10 @@ describe('the ability', () => {
 
   it('is on by default, and a switch takes it out', async () => {
     const c = await conv()
-    expect(enabledAbilities(c, null).map((a) => a.id)).toEqual(['notes', 'history'])
+    expect(enabledAbilities(c, null).map((a) => a.id)).toEqual(['notes', 'history', 'compaction'])
     const off = { ...c, abilities: { history: false } }
     expect(toolsFor(off, null, T)!.tools.map((t) => t.name)).not.toContain('history_search')
-    expect(activeAbilities(off, null, T).map((a) => a.id)).toEqual(['notes'])
+    expect(activeAbilities(off, null, T).map((a) => a.id)).toEqual(['notes', 'compaction'])
   })
 
   it('never reaches a plain chat or a model without tools', async () => {

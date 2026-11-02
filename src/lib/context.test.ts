@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canonical, estimateTokens, fingerprint, isCold, planWindow, raisesLimit, ttlFor, viewWindow } from './context'
+import { canonical, estimateTokens, fingerprint, isCold, nextTrimOrder, planWindow, raisesLimit, ttlFor, viewWindow } from './context'
 import { hashText } from './hash'
 import { buildOutgoing, stepCounter, type StepContext } from './normalise'
 import type { OutMessage } from './openrouter'
@@ -441,6 +441,36 @@ describe('viewWindow', () => {
   it('a deleted start snaps to the next message by order, as when sending', () => {
     const messages = transcript(6).filter((m) => m.id !== 'm3')
     expect(viewWindow({ ...view, messages, windowStartId: 'm3', windowStartOrder: 3 }).startId).toBe('m4')
+  })
+})
+
+describe('nextTrimOrder', () => {
+  const input = { ...base, overheadChars: 0 }
+
+  it('takes the share a trim at the limit would take, however full the window is now', () => {
+    // 100 tokens at 10 a message, trim to 70: a trim at the limit drops 30 tokens, so 3 messages.
+    expect(nextTrimOrder({ ...input, messages: transcript(6) })).toBe(4)
+    expect(nextTrimOrder({ ...input, messages: transcript(8) })).toBe(4)
+  })
+
+  it('goes down to trimTo when the window is past the limit', () => {
+    // 150 tokens: the next send trims down to 70, not by 30.
+    expect(nextTrimOrder({ ...input, messages: transcript(15) })).toBe(9)
+  })
+
+  it('moves from the stored start', () => {
+    const messages = transcript(15)
+    expect(nextTrimOrder({ ...input, messages, windowStartId: 'm7', windowStartOrder: 7 })).toBe(10)
+  })
+
+  it('never passes the last user message, and gives null when nothing would leave', () => {
+    expect(nextTrimOrder({ ...input, messages: transcript(2) })).toBeNull()
+    expect(nextTrimOrder({ ...input, messages: [] })).toBeNull()
+  })
+
+  it('counts messages in message mode', () => {
+    const setting: ContextSetting = { mode: 'messages', limit: 10, trimTo: 0.5 }
+    expect(nextTrimOrder({ ...input, setting, messages: transcript(8) })).toBe(6)
   })
 })
 

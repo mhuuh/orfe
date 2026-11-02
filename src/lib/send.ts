@@ -1,7 +1,9 @@
 import { UNCHECKED } from './abilities/outcome'
-import { activeAbilities, needsOk, runTool, toolsFor, wantsIndex, type Ability } from './abilities/registry'
+import { prepareSummaries, stopSummaries } from './abilities/compaction'
+import { activeAbilities, enabledAbilities, needsOk, runTool, toolsFor, wantsIndex, type Ability } from './abilities/registry'
 import { fallbackModelInfo, type ModelInfo } from './catalog'
-import { estimateTokens, fingerprint, isCold, planWindow, ttlFor, windowOf } from './context'
+import { summaries } from './compact/store'
+import { estimateTokens, fingerprint, isCold, planWindow, ttlFor, windowOf, type Plan } from './context'
 import { buildOutgoing, renderRounds, sendsCall, stepCounter } from './normalise'
 import { buildIndex } from './notes/index'
 import { notes, writeResult, type UndoReport } from './notes/store'
@@ -10,7 +12,7 @@ import { wholeInWindow } from './retention'
 import { searchIndex, SLICE_BUDGET_MS } from './search/termIndex'
 import { addUsage, db, newId, storage } from './storage'
 import { systemFor, systemText } from './system'
-import type { ContentPart, Conversation, LastRequest, Message, Reasoning, ToolPart, Usage, Version } from './types'
+import type { ContentPart, Conversation, LastRequest, Message, Reasoning, Summary, ToolPart, Usage, Version } from './types'
 import { editedVersion, settled, settledVersion, STOPPED, withActive, withNewVersion, withoutActiveVersion, withVersionAt } from './versions'
 
 /**
@@ -163,6 +165,7 @@ export interface ChatSnapshot {
   messages: Message[]
   /** The stamp on the chat's notes in Trash. Undo brings back those notes and no others. */
   notesDeletedAt: number
+  summaries: Summary[]
 }
 
 /**
@@ -171,24 +174,26 @@ export interface ChatSnapshot {
  */
 export async function deleteChat(id: string): Promise<ChatSnapshot | null> {
   stop(id)
-  const snapshot = await db.transaction('rw', db.conversations, db.messages, db.notes, db.noteRevisions, async () => {
+  stopSummaries(id)
+  const snapshot = await db.transaction('rw', db.conversations, db.messages, db.notes, db.noteRevisions, db.summaries, async () => {
     const conversation = await storage.getConversation(id)
     if (!conversation) return null
     const messages = (await storage.listMessages(id)).map(settled)
     await storage.deleteConversation(id)
     const notesDeletedAt = Date.now()
     await notes.trashShelf(id, notesDeletedAt)
-    return { conversation, messages, notesDeletedAt }
+    return { conversation, messages, notesDeletedAt, summaries: await summaries.removeChat(id) }
   })
   if (snapshot) searchIndex.removeChat(id).catch(indexFailed)
   return snapshot
 }
 
 export async function restoreChat(s: ChatSnapshot): Promise<void> {
-  await db.transaction('rw', db.conversations, db.messages, db.notes, db.noteRevisions, async () => {
+  await db.transaction('rw', db.conversations, db.messages, db.notes, db.noteRevisions, db.summaries, async () => {
     await db.conversations.put(s.conversation)
     await db.messages.bulkPut(s.messages)
     await notes.restoreShelf(s.conversation.id, s.notesDeletedAt)
+    await summaries.restore(s.summaries)
   })
   // A chat can be long, so its rows come back in idle slices.
   backfillSoon()
@@ -484,7 +489,19 @@ export async function generate(conversationId: string, target: GenerateTarget, m
       }
     }
     nextSlice()
+    prepareWhenIdle(conversationId)
   }
+}
+
+/** Chats whose reply ended while another chat's reply ran. */
+const preparing = new Set<string>()
+
+/** Summaries start only once no reply runs, so they never slow a stream. A send never waits on them. */
+function prepareWhenIdle(conversationId: string): void {
+  preparing.add(conversationId)
+  if (isAnyGenerating()) return
+  for (const id of preparing) void prepareSummaries(id, isAnyGenerating)
+  preparing.clear()
 }
 
 /** Sorted by order; for a reroll, only the messages before the target (the cut). */
@@ -583,6 +600,8 @@ async function startReply(
 ): Promise<void> {
   const conversationId = conversation.id
   const settings = await storage.getSettings()
+  let notesIndex = conversation.notesIndex
+  let summaryBlock = conversation.summaryBlock
   // A reroll plans and sends only what comes before its target, so the window can never
   // point past the cut (buildOutgoing would then fall back to the whole transcript).
   const isReroll = target.kind === 'reroll'
@@ -601,9 +620,9 @@ async function startReply(
   /** The index moves only here: at a cold moment, a trim or an undo, where the prefix is broken anyway. */
   let indexFresh = false
   const refreshIndex = async (): Promise<void> => {
-    const notesIndex = buildIndex(await notes.list('shared'), await notes.list(conversationId))
+    notesIndex = buildIndex(await notes.list('shared'), await notes.list(conversationId))
     await storage.updateConversation(conversationId, { notesIndex })
-    system = systemText(conversation, prompt, model, notesIndex)
+    system = systemText(conversation, prompt, model, notesIndex, summaryBlock)
     indexFresh = true
   }
 
@@ -633,20 +652,38 @@ async function startReply(
     now: Date.now(),
   })
   if (wantsIndex(enabled) && (cold || staleIndex || conversation.notesIndex === null)) await refreshIndex()
-  const plan = planWindow({
-    messages,
-    windowStartId: storedId,
-    windowStartOrder: storedOrder,
-    setting,
-    system,
-    ratio: conversation.tokenRatio,
-    cold,
-    soft: SOFT_THRESHOLD,
-    overheadChars,
-    stepChars,
-  })
-  // A warm send can still trim. The plan used the old index: a larger new one shows at the next send.
+  const windowPlan = (start: string | null, order: number | null): Plan =>
+    planWindow({
+      messages,
+      windowStartId: start,
+      windowStartOrder: order,
+      setting,
+      system,
+      ratio: conversation.tokenRatio,
+      cold,
+      soft: SOFT_THRESHOLD,
+      overheadChars,
+      stepChars,
+    })
+  let plan = windowPlan(storedId, storedOrder)
+  const planned = system
   if (wantsIndex(enabled) && plan.trimmed && !indexFresh) await refreshIndex()
+  // Hooks run off the switches, not the tools: a model with no tools still compacts.
+  try {
+    for (const a of enabledAbilities(conversation, prompt)) {
+      const hook = a.hooks?.beforeSend
+      if (hook) summaryBlock = await hook({ conversation, messages, startOrder: plan.startOrder, setting, trimmed: plan.trimmed, cold, local: isReroll })
+    }
+    system = systemText(conversation, prompt, model, notesIndex, summaryBlock)
+  } catch (e) {
+    // The stored block still goes out. A send never fails with a summary.
+    console.error('summary block failed', e)
+  }
+  // The index and the block landed after the plan, and they count. A larger pair can need one more trim.
+  if (system !== planned) {
+    const again = windowPlan(plan.startId, plan.startOrder)
+    plan = { ...again, trimmed: plan.trimmed || again.trimmed }
+  }
 
   // Store the start whenever it moved (a trim, or a deleted start snapped to the next message),
   // so the order fallback keeps working. A reroll's window is a local view of the cut: it never

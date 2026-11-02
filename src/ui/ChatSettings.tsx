@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ABILITIES, abilityOn } from '../lib/abilities/registry'
+import { ABILITIES, abilityOn, wantsBlock } from '../lib/abilities/registry'
+import { summaryModelOf } from '../lib/compact/plan'
 import { notes } from '../lib/notes/store'
 import { setAbility, setPlain } from '../lib/send'
 import { NO_WINDOW_START, storage } from '../lib/storage'
 import type { ContextSetting, Conversation, Prompt, Settings } from '../lib/types'
+import { ModelSheet } from './ModelSheet'
 import { Sheet } from './Sheet'
+import { SummarySection, SummarySheet } from './SummarySheet'
 import { noteCount } from './Vault'
 import shared from './Settings.module.css'
 import css from './ChatSettings.module.css'
@@ -212,6 +215,8 @@ interface Props {
 }
 
 export function ChatSettings({ open, onClose, conversationId, onNotes }: Props) {
+  /** A sheet over this one. Each sits beside this sheet, or the panel's transform would hold it. */
+  const [over, setOver] = useState<'summaries' | 'model' | null>(null)
   const data = useLiveQuery(async () => {
     const [conv, settings, shelf] = await Promise.all([
       storage.getConversation(conversationId),
@@ -223,10 +228,34 @@ export function ChatSettings({ open, onClose, conversationId, onNotes }: Props) 
     return conv ? { conv, settings, prompt, notesOnShelf: shelf.length } : null
   }, [conversationId])
 
+  const shown = data && data.conv.id === conversationId ? data : null
   return (
-    <Sheet open={open} onClose={onClose} title="Chat">
-      {data && data.conv.id === conversationId && <Body {...data} onNotes={onNotes} />}
-    </Sheet>
+    <>
+      <Sheet open={open} onClose={onClose} title="Chat">
+        {shown && <Body {...shown} onNotes={onNotes} onRead={() => setOver('summaries')} onPick={() => setOver('model')} />}
+      </Sheet>
+      {shown && (
+        <>
+          <SummarySheet
+            open={open && over === 'summaries'}
+            onClose={() => setOver(null)}
+            conversationId={conversationId}
+            setting={shown.conv.context ?? shown.settings.context}
+          />
+          <ModelSheet
+            open={open && over === 'model'}
+            title="Summary model"
+            current={summaryModelOf(shown.conv, shown.settings)}
+            onClose={() => setOver(null)}
+            onPick={(m) => {
+              setOver(null)
+              // The default in Settings needs no row of its own, so it stays the default if that changes.
+              void storage.mutateConversation(conversationId, () => ({ summaryModel: m.id === shown.settings.summaryModel ? null : m.id }))
+            }}
+          />
+        </>
+      )}
+    </>
   )
 }
 
@@ -236,9 +265,11 @@ interface BodyProps {
   prompt: Prompt | null
   notesOnShelf: number
   onNotes: () => void
+  onRead: () => void
+  onPick: () => void
 }
 
-function Body({ conv, settings, prompt, notesOnShelf, onNotes }: BodyProps) {
+function Body({ conv, settings, prompt, notesOnShelf, onNotes, onRead, onPick }: BodyProps) {
   const id = conv.id
   const custom = conv.context
   const t = conv.totals
@@ -287,6 +318,8 @@ function Body({ conv, settings, prompt, notesOnShelf, onNotes }: BodyProps) {
         ))}
         <div className={shared.meta}>A change makes the next reply cost more, once, because the cache starts over.</div>
       </section>
+
+      <SummarySection conv={conv} settings={settings} on={wantsBlock(conv, prompt)} onRead={onRead} onPick={onPick} />
 
       <section className={shared.group}>
         <h3 className={shared.label}>Notes</h3>

@@ -55,6 +55,7 @@ function withConversationDefaults(c: Conversation): Conversation {
     plain: c.plain ?? false,
     notesIndex: c.notesIndex ?? null,
     summaryBlock: c.summaryBlock ?? null,
+    summaryModel: c.summaryModel ?? null,
   }
 }
 
@@ -136,6 +137,7 @@ export const storage: Storage = {
       plain: false,
       notesIndex: null,
       summaryBlock: null,
+      summaryModel: null,
       ...init,
     }
     await db.conversations.add(c)

@@ -21,6 +21,8 @@ export const TWOCALLS = 'TWOCALLS'
 export interface ChatBody {
   model: string
   session_id: string
+  /** False for a small model's call: a summary or a digest. */
+  stream?: boolean
   messages: { role: string; content: unknown; tool_calls?: { id: string; function: { name: string } }[]; tool_call_id?: string }[]
   tools?: unknown[]
   tool_choice?: string
@@ -90,6 +92,7 @@ export const test = base.extend<{ api: Api }>({
     async ({ page }, use) => {
     const api: Api = { chats: [] }
     let n = 0
+    let summaries = 0
     await page.addInitScript(slowFetchScript, { marker: SLOW, partial: PARTIAL })
 
     await page.route('https://openrouter.ai/api/v1/**', async (route: Route) => {
@@ -103,6 +106,10 @@ export const test = base.extend<{ api: Api }>({
         const body = JSON.parse(req.postData() ?? '{}') as ChatBody
         api.chats.push(body)
         n += 1
+        if (body.stream === false) {
+          summaries += 1
+          return json({ choices: [{ message: { content: `Summary of part ${summaries}.` }, finish_reason: 'stop' }], usage: usage.usage })
+        }
         return route.fulfill({
           status: 200,
           headers: { ...cors, 'content-type': 'text/event-stream' },

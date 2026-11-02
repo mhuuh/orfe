@@ -1,6 +1,6 @@
 import { hashText } from '../hash'
 import { textOf } from '../messageText'
-import type { Message, Summary } from '../types'
+import type { Conversation, Message, Settings, Summary } from '../types'
 
 /*
  * For the caller (Task 19). Nothing here touches the database or the network.
@@ -60,6 +60,9 @@ const CHARS_PER_WORD = 6
 const MIN_WORDS = 30
 /** Levels from this one up are stacked: written from summaries, so they lose detail. Level 0 is a chunk, level 1 a chapter. */
 const STACKED = 2
+
+/** The model that writes this chat's summaries: its own pick, then the setting. */
+export const summaryModelOf = (c: Pick<Conversation, 'summaryModel'>, s: Pick<Settings, 'summaryModel'>): string => c.summaryModel ?? s.summaryModel
 
 /** The block's cap in tokens: 15% of a token window. `null`, or a limit that is not a usable number (message mode), gives `BLOCK_MAX_TOKENS`. */
 export function blockCapTokens(limitTokens: number | null): number {

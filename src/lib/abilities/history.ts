@@ -1,3 +1,4 @@
+import { summaryModelOf } from '../compact/plan'
 import { windowOf } from '../context'
 import { echo, safeCut } from '../notes/rules'
 import { MAX_QUERY_WORDS, searchIndex, textOf } from '../search/termIndex'
@@ -193,7 +194,8 @@ const addToChat = (ctx: AbilityCtx, usage: Usage): Promise<boolean> =>
 
 /** `ranked` holds one hit past `DIGEST_POOL` if there are more. */
 async function digested(question: string, ranked: Message[], view: View, query: string, ctx: AbilityCtx): Promise<string> {
-  const { summaryModel } = await storage.getSettings()
+  const [chat, settings] = await Promise.all([storage.getConversation(ctx.conversationId), storage.getSettings()])
+  const model = chat ? summaryModelOf(chat, settings) : settings.summaryModel
   const pool = ranked.slice(0, DIGEST_POOL)
   const hits = spread(pool, DIGEST_HITS)
   const total = ranked.length > DIGEST_POOL ? `more than ${DIGEST_POOL}` : `${pool.length}`
@@ -201,7 +203,7 @@ async function digested(question: string, ranked: Message[], view: View, query: 
   const excerpt = safeCut(hitLines(hits, view, query).join('\n'), DIGEST_CHARS)
   const prompt = `Question: ${safeCut(question, QUESTION_CHARS)}\n\nExcerpts${part ? `, ${part}, spread across the chat` : ''}:\n${excerpt}`
   const reply = await completeOnce({
-    model: summaryModel,
+    model,
     system: DIGEST_SYSTEM,
     prompt,
     maxTokens: DIGEST_TOKENS,

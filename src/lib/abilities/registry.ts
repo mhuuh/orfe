@@ -1,7 +1,8 @@
 import type { ModelInfo } from '../catalog'
+import { compactionAbility } from '../compact/ability'
 import { hashText } from '../hash'
 import { ruleFor } from '../modelRules'
-import type { Conversation, Message, Prompt, ToolPart } from '../types'
+import type { ContextSetting, Conversation, Message, Prompt, ToolPart } from '../types'
 import { historyAbility } from './history'
 import { notesAbility } from './notes'
 import { outcome } from './outcome'
@@ -40,11 +41,15 @@ export interface StepWords {
 
 export interface SendPlan {
   conversation: Conversation
+  /** What the request is built from: already cut for a reroll. */
   messages: Message[]
-  startId: string | null
+  /** Where the sent window starts. Null: at the beginning. */
+  startOrder: number | null
+  setting: ContextSetting
   trimmed: boolean
   cold: boolean
-  key: string | null
+  /** A reroll's window is a local view of the cut, so this plan stores nothing. */
+  local: boolean
 }
 
 export interface Ability {
@@ -57,14 +62,15 @@ export interface Ability {
   describe(part: ToolPart): StepWords
   /** One sentence for a stripped result: what it held. Null or left out: the step's past line. */
   pointer?(part: ToolPart): string | null
-  hooks?: { beforeSend?(plan: SendPlan): Promise<void> }
+  /** Runs before each request, from the chat's switches, so a model with no tools still runs it. Gives the summary block for this request. */
+  hooks?: { beforeSend?(plan: SendPlan): Promise<string | null> }
   traits: { private?: true; untrusted?: true; outward?: true }
   /** The tools that change a note. */
   writes?: string[]
 }
 
 /** Fixed order. This order sets the order of the tools JSON. */
-const SHIPPED: Ability[] = [notesAbility, historyAbility]
+const SHIPPED: Ability[] = [notesAbility, historyAbility, compactionAbility]
 
 export let ABILITIES: Ability[] = SHIPPED
 
@@ -107,6 +113,9 @@ export const activeAbilities = (c: Conversation, p: Prompt | null, model: ModelI
 
 /** Whether the system message carries the note index. */
 export const wantsIndex = (enabled: Ability[]): boolean => enabled.some((a) => a.id === notesAbility.id)
+
+/** Whether the system message carries the summary block. From the switches: compaction is not a tool, so a model with no tools still gets it. */
+export const wantsBlock = (c: Conversation, p: Prompt | null): boolean => enabledAbilities(c, p).some((a) => a.id === compactionAbility.id)
 
 /** The instruction text of the enabled abilities. Null when there is none or the model has no tools. */
 export function abilityInstructions(enabled: Ability[], model: ModelInfo): string | null {

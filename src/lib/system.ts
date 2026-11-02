@@ -1,7 +1,9 @@
-import { abilityInstructions, activeAbilities, wantsIndex } from './abilities/registry'
+import { abilityInstructions, activeAbilities, toolsFor, wantsBlock, wantsIndex } from './abilities/registry'
 import type { ModelInfo } from './catalog'
+import type { PlanInput } from './context'
+import { stepCounter } from './normalise'
 import { storage } from './storage'
-import type { Conversation, Prompt } from './types'
+import type { ContextSetting, Conversation, Message, Prompt } from './types'
 
 export const CAPABILITY_NOTE =
   'Formatting: you can use Markdown (headings, lists, tables, code, footnotes) and inline HTML with style attributes — for example a coloured span, a tinted box around a recipe card, or a different font family for a poem. Use it with restraint, only where it helps the reader.'
@@ -24,14 +26,15 @@ export function assembleSystem(
 }
 
 /**
- * The system text for this chat and model, with `index` as the note index. A chat with no tools
- * for this model, or with notes off, gets no instructions or no index. A plain chat gets its prompt
- * and nothing else.
+ * The system text for this chat and model, with `index` as the note index and `block` as the summary
+ * block. A chat with no tools for this model, or with notes off, gets no instructions or no index.
+ * The block comes from the chat's switch alone: a model with no tools still gets it. A plain chat
+ * gets its prompt and nothing else.
  */
-export function systemText(c: Conversation, prompt: Prompt | null, model: ModelInfo, index: string | null): string | null {
+export function systemText(c: Conversation, prompt: Prompt | null, model: ModelInfo, index: string | null, block: string | null): string | null {
   if (c.plain) return assembleSystem(prompt?.text ?? null, false)
   const enabled = activeAbilities(c, prompt, model)
-  const extras = [abilityInstructions(enabled, model), wantsIndex(enabled) ? index : null]
+  const extras = [abilityInstructions(enabled, model), wantsIndex(enabled) ? index : null, wantsBlock(c, prompt) ? block : null]
   return assembleSystem(prompt?.text ?? null, c.capabilityNote, extras)
 }
 
@@ -42,5 +45,24 @@ export async function systemFor(
 ): Promise<{ system: string | null; prompt: Prompt | null }> {
   const ref = conversation.systemPromptRef
   const prompt = ref ? ((await storage.getPrompt(ref)) ?? null) : null
-  return { system: systemText(conversation, prompt, model, conversation.notesIndex), prompt }
+  return { system: systemText(conversation, prompt, model, conversation.notesIndex, conversation.summaryBlock), prompt }
+}
+
+/**
+ * What `viewWindow` needs for the chat as stored. A send counts in the same way, so the header and a
+ * summary run see the size that the next request will have.
+ */
+export async function windowInput(c: Conversation, messages: Message[], setting: ContextSetting, model: ModelInfo): Promise<Omit<PlanInput, 'cold' | 'soft'>> {
+  const { system, prompt } = await systemFor(c, model)
+  const tools = toolsFor(c, prompt, model)
+  return {
+    messages,
+    windowStartId: c.windowStartMessageId,
+    windowStartOrder: c.windowStartOrder,
+    setting,
+    system,
+    ratio: c.tokenRatio,
+    overheadChars: tools?.json.length ?? 0,
+    stepChars: stepCounter({ modelId: model.id, toolsEnabled: tools !== null, plain: c.plain }, messages),
+  }
 }

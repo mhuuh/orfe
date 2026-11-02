@@ -74,7 +74,7 @@ export function nextEffort(efforts: string[], shown: string | null): string {
  * wants none. A stand-in for a model the catalog does not hold yet is unknown, so it says nothing.
  */
 export function losesAbilities(model: ModelInfo, c: Conversation, prompt: Prompt | null): boolean {
-  return !model.unlisted && !takesTools(model) && enabledAbilities(c, prompt).length > 0
+  return !model.unlisted && !takesTools(model) && enabledAbilities(c, prompt).some((a) => a.tools.length > 0)
 }
 
 export function Composer({ conversationId: id }: { conversationId: string }) {

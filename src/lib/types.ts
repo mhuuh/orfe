@@ -136,10 +136,12 @@ export interface Conversation {
   abilities: Record<string, boolean> | null
   /** True: no tools and no vault text in this chat. */
   plain: boolean
-  /** Frozen text of the notes index. It changes only at a trim. */
+  /** Frozen text of the notes index. It changes only at a trim or a cold moment. */
   notesIndex: string | null
-  /** Frozen text of the summaries. It changes only at a trim. */
+  /** Frozen text of the summaries. It changes only at a trim or a cold moment. */
   summaryBlock: string | null
+  /** This chat's own summary model. Null: the one in Settings. */
+  summaryModel: string | null
 }
 
 export interface Note {
