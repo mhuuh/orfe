@@ -32,6 +32,7 @@ Light follows `prefers-color-scheme`; `<html data-theme="light|dark">` overrides
 - User messages: grey bubble (`surface`), right-aligned, max 84% width, radius 14.
 - Assistant messages: no bubble, full width, mono meta line above.
 - Composer: the one glass object. 12 px from the edges, radius 22, `backdrop-filter: blur(22px) saturate(1.4)`, 1 px gradient edge (light at top-left and bottom-right), inset top highlight, round ink-filled send button.
+- Tool lines: style A. Each step is one mono 11/16 line in the reply, where it happened, after a 4 px dot, with no bubble and no card. Running: ink, `recalling Harbour…`. Done: mute, `recalled Mira, voice`. Tap to open what was read or changed, under a 1 px `line` rule. A write has Undo there. Flattened old steps still show as lines.
 - Theme: system light/dark, manual override in Settings.
 - Motion: 150-220 ms ease-out on sheets and folds, none on text. Respect reduced motion.
 - Minimum text 11 px. Real text passes WCAG AA 4.5:1, including mono meta. Placeholder passes at least 3:1.

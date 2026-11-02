@@ -244,7 +244,7 @@ A hook on the send plan, not a tool. It runs only at the existing trim. (agreed)
 - Prepare summaries in the background as the chat nears the limit, so a send never waits. If one is late, trim anyway and fill it in next time.
 - The summary block goes in the system message, after the index. It changes only at a trim.
 - **Story template:** characters and state, relationships, events in order, open threads, world facts, exact phrases. Ask only for what is on the page.
-- **Budget:** about 15% of each span, with the whole block capped near 15% of the window, or about 4,800 tokens. (my call on the numbers)
+- **Budget:** about 15% of each span, with the whole block capped at 15% of a token window. A window set in messages has no token size, so it uses a cap of 4,800 tokens. (my call on the numbers)
 - **Chapters:** when about 8 chunks have built up, the oldest ones become one chapter (level 1), written from the original text in one pass. A chunk Mikael edited goes in as his text, so his edit carries over. (my call)
 - **Stacking (Mikael):** when the block is full, the oldest summaries merge into one summary a level up. This is the only place summaries are written from summaries, so the cost per trim stays fixed however long the chat gets. The originals stay searchable through `history_search`, and every summary names its message range, so the model can check a detail in the real text. The research warns that stacking can lose detail and invent some. So a stacked pass carries "exact phrases" forward word for word and asks only for what is on the page.
 - Recent messages and pinned messages stay word for word.
@@ -252,7 +252,7 @@ A hook on the send plan, not a tool. It runs only at the existing trim. (agreed)
 - Compaction off means trims work as they do today.
 - **Existing chats:** compaction starts from the next trim. Chat settings offers "Summarise earlier messages", one tap, for the part already trimmed. (my call)
 
-**Summary model:** a setting. The default is Gemini Flash, from Mikael's experience, with the exact id checked at build time. A blind A/B can change it later, and the A/B is not part of this build. Haiku 5.5 and Gemma are the first to compare. Avoid models with mandatory reasoning, and check `context_length` covers a chapter pass, about 64,000 characters.
+**Summary model:** a setting. The default is Gemini Flash, from Mikael's experience, with the exact id checked at build time. A blind A/B can change it later, and the A/B is not part of this build. Haiku 5.5 and Gemma are the first to compare. Avoid models with mandatory reasoning, and check `context_length` covers a chapter pass, about 128,000 characters.
 
 The base spec says no hidden extra requests without a setting. The per-chat Compaction switch and the Settings switch for tidying are those settings. Every extra call counts in the usage figures. (my call)
 
@@ -262,7 +262,7 @@ Runs only while the app is open and idle. It never blocks a send. (agreed)
 
 **A switch in Settings**, on by default. Tidy calls count in a vault line in the usage panel, since they belong to no chat. (my call)
 
-**A free check runs first.** It finds broken links, oversized notes and near-identical paths, with no model call. A model runs only if the check finds something, at most once a day. A run sees only the flagged notes and their closest neighbours, at most 30 notes or 24,000 characters. That is about a cent on a Sonnet-class model. (my call on the numbers)
+**A free check runs first.** It finds broken links, oversized notes and near-identical paths, with no model call. A model runs only if the check finds something, at most once a day. A run sees only the flagged notes and their closest neighbours, at most 30 notes or 24,000 characters. That is 3 to 4 cents on a Sonnet-class model. (my call on the numbers)
 
 **Two tiers (agreed):**
 - Moves, tags and description edits apply at once. One quiet "Tidied 3 notes" line with Undo.
