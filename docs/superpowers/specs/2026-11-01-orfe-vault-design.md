@@ -225,6 +225,7 @@ Context bloat matters more than money here. Keeping a 2k note costs about $0.000
 2. **Repeat reads.** If the same note at the same version is still whole in the sent history, return "unchanged, see above". Otherwise return it in full. (my call)
 3. **Strip soon.** A result over about 300 tokens becomes a one-line pointer once two user turns have passed since it ran. The pointer names the path or message ids. Stripping only re-pays what came after the result, so it is cheap near the end of the chat. This happens at render time, from the stored turn, so `result` always stays whole. Reasoned, not tested: see §15.
 4. **Tool text counts** toward the limit, so trims stay on time.
+5. **A trim strips first.** At a trim the prefix is broken anyway, so the big results of every finished turn become pointers before any message leaves. Conversation.stripThrough keeps that decision, or a later warm send would bring them back whole and change the prefix.
 
 A kept call and result pair stays a pair: only the text shrinks. Big write arguments strip on the same schedule: each string value over the limit becomes a short marker, so the JSON stays valid, the cold check ignores arguments, and a pinned reply keeps both its results and its arguments whole. (my call)
 
@@ -245,7 +246,7 @@ A hook on the send plan, not a tool. It runs only at the existing trim. (agreed)
 - The summary block goes in the system message, after the index. It changes only at a trim.
 - **Story template:** characters and state, relationships, events in order, open threads, world facts, exact phrases. Ask only for what is on the page.
 - **Budget:** about 15% of each span, with the whole block capped at 15% of a token window. A window set in messages has no token size, so it uses a cap of 4,800 tokens. (my call on the numbers)
-- **Chapters:** when about 8 chunks have built up, the oldest ones become one chapter (level 1), written from the original text in one pass. A chunk Mikael edited goes in as his text, so his edit carries over. (my call)
+- **Chapters:** when about 8 chunks have built up, the oldest ones become one chapter (level 1), written from the original text in one pass. A chunk Mikael edited goes in as his text, for its facts, and each rollup above it keeps his words whole after the model's text. (my call)
 - **Stacking (Mikael):** when the block is full, the oldest summaries merge into one summary a level up. This is the only place summaries are written from summaries, so the cost per trim stays fixed however long the chat gets. The originals stay searchable through `history_search`, and every summary names its message range, so the model can check a detail in the real text. The research warns that stacking can lose detail and invent some. So a stacked pass carries "exact phrases" forward word for word and asks only for what is on the page.
 - Recent messages and pinned messages stay word for word.
 - An edit, delete or reroll inside a span changes `sourceHash`, marks the chunk stale, and redoes it at the next cold moment. Mikael's own edit of a summary sets `editedByYou`, and that chunk is then flagged, not rewritten.

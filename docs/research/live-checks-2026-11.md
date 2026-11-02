@@ -355,3 +355,24 @@ The review tightened the check. A merge must now keep each note's lines in their
 So the strict check has now passed three real merges, and it still has not fired on a real model. `max_tokens` went up from 6,000 to 9,000, since a reply cut short loses all its actions. Only what comes back is paid for.
 
 After this run the re-review closed one more hole: each note must now stand as one unbroken run in the merge, so two poems can't be zipped line by line. All three real merges still pass that rule, by the unit tests. The prompt line changed with it, and no real run has used the new line yet.
+
+## Final pass before merge (2026-11-02)
+
+One tidy run and one send on real models, on the code of the final fix wave. Nothing but openrouter.ai was reached. Script: `live/final.probe.test.ts` in the scratchpad. Spend: $0.015 by `usage.cost`.
+
+**The tidy run, on the final prompt line.** `anthropic/claude-sonnet-5.5`, a made-up vault of 6 notes, $0.0134 (1,719 tokens in, 1,000 out). The model proposed two merges, and both passed the line check: the insect lists and the river poem. The poem merge kept the repeated lines twice, kept the stanza break, and added no word of its own. Both merges then applied through `notes.applyProposal`, which checks every line again. The protected body was not in the request. The Settings line read "2 proposals to review."
+
+**The strip at a trim.** `anthropic/claude-haiku-5.5`, a window of 4,500 tokens, 6 notes of about 2,000 characters read in one reply.
+
+| Request | Messages | Characters | Prompt tokens | Cached | Note |
+|---|---|---|---|---|---|
+| The ask | 8 | 2,027 | 2,262 | 0 | 6 `notes_read` calls in one round |
+| After the reads | 15 | 17,576 | 9,057 | 2,258 | the results whole, as in any reply |
+| Cold send | 17 | 3,821 | 2,919 | 2,258 | all 6 results are pointers, and no message dropped |
+| Warm send | 19 | 3,977 | 2,950 | 2,915 | the first 17 messages are byte-equal to the cold send |
+
+So at the cold send the 6 old messages and the reply that did the reading all stayed, and the window start did not move. The warm send proved the trap is closed: it sent the pointers again, not the whole results, and Haiku read 99% of its prompt from the cache.
+
+The model took the pointers as they read. Asked which part it read first, it answered "chat/part-1, also stripped with no content", and it did not call `notes_read` again. It was only asked for a name, so this says little. A pointer names the tool that reopens the text, so a model that needs the text has the way back.
+
+**Not run live.** The rollup that carries Mikael's words. The two prompt lines changed with it ("its words are kept after yours"), so a real chapter has not used them yet. The unit tests cover what the code does with any reply, including one that leaves his words out.
