@@ -23,7 +23,7 @@ describe('losesAbilities', () => {
     expect(losesAbilities(listed(false), conv({ plain: true }), null)).toBe(false)
   })
   it('is false with every ability switched off', () => {
-    expect(losesAbilities(listed(false), conv({ abilities: { notes: false } }), null)).toBe(false)
+    expect(losesAbilities(listed(false), conv({ abilities: { notes: false, history: false } }), null)).toBe(false)
   })
   it('is false for a stand-in while the catalog loads: its tools are unknown', () => {
     expect(losesAbilities(fallbackModelInfo('a/b'), conv(), null)).toBe(false)

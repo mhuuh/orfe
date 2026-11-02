@@ -64,7 +64,8 @@ export const MAX_ROWS_PER_TOKEN = 4000
  * The most keys one search reads. The time of a search is almost all key reads, at about 16
  * microseconds per key under a 6x throttle, so this holds a search near 400 ms. Each token gets its
  * share, up to `MAX_ROWS_PER_TOKEN`. The cost: in a query with many tokens, a capped word reaches
- * only its newest 2,000 to 3,000 rows. Queries of one or two words never reach this limit.
+ * only its newest rows, and at worst 1,000 rows per token, at 24 distinct tokens. Queries of one or
+ * two words never reach this limit.
  */
 export const MAX_KEYS_PER_SEARCH = 24000
 /** Query words read. Past this the rest are dropped. A form of a word counts as a word. */
@@ -75,7 +76,7 @@ export const MAX_QUERY_WORDS = 8
  * stored, so they have no effect here. Tool steps stay out: history search covers messages, and
  * notes have their own search.
  */
-const textOf = (m: Message): string =>
+export const textOf = (m: Message): string =>
   (m.versions[m.activeVersion]?.content ?? []).flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n')
 
 /**

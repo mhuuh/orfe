@@ -9,6 +9,7 @@ import { sendUserMessage } from '../send'
 import { db, storage } from '../storage'
 import { CAPABILITY_NOTE, systemFor } from '../system'
 import type { Note, ToolPart } from '../types'
+import { historyAbility } from './history'
 import { notesAbility } from './notes'
 import { UNCHECKED } from './outcome'
 import { describeStep, setAbilitiesForTest, toolsFor, type AbilityCtx } from './registry'
@@ -28,6 +29,9 @@ const ctx = (callId = 'c1', model = T.id): AbilityCtx => ({
   key: 'k',
   signal: new AbortController().signal,
   wholeCopy: () => false,
+  history: [],
+  startId: null,
+  callsMade: () => 0,
 })
 const call = (name: string, args: unknown, callId?: string): Promise<string> => notesAbility.run(name, args, ctx(callId))
 const put = (path: string, description = `About ${path}`, body = 'Body text.') =>
@@ -530,7 +534,7 @@ describe('notes tools', () => {
   it('the tool JSON has no counts, dates or titles', async () => {
     const c = (await storage.getConversation(convId))!
     const before = toolsFor(c, null, T)!
-    expect(before.tools.map((t) => t.name)).toEqual(['notes_search', 'notes_read', 'notes_write', 'notes_edit', 'notes_delete'])
+    expect(before.tools.map((t) => t.name).slice(0, 5)).toEqual(['notes_search', 'notes_read', 'notes_write', 'notes_edit', 'notes_delete'])
     await put('chat/harbour', 'Harbour')
     expect(toolsFor(c, null, T)!.json).toBe(before.json)
     expect(before.json).not.toMatch(/\d/)
@@ -662,8 +666,8 @@ describe('the index in a send', () => {
     await put('shared/soup', 'Soup')
     await send('hi')
     const index = buildIndex(await notes.list('shared'), [])
-    expect(systemOf(f, 0)).toBe(`You are a chef.\n\n${CAPABILITY_NOTE}\n\n${notesAbility.instructions}\n\n${index}`)
-    expect(bodyOf(f, 0).tools).toHaveLength(5)
+    expect(systemOf(f, 0)).toBe(`You are a chef.\n\n${CAPABILITY_NOTE}\n\n${notesAbility.instructions}\n\n${historyAbility.instructions}\n\n${index}`)
+    expect(bodyOf(f, 0).tools).toHaveLength(7)
   })
 
   it('the index is unchanged while warm and refreshed when cold', async () => {
@@ -722,7 +726,7 @@ describe('the index in a send', () => {
     for (const p of big) await put(p, 'x'.repeat(120))
     const index = buildIndex(await notes.list('shared'), [])
     const tools = toolsFor(c, null, T)!.json.length
-    const fixed = tools + notesAbility.instructions!.length + CAPABILITY_NOTE.length
+    const fixed = tools + notesAbility.instructions!.length + historyAbility.instructions!.length + CAPABILITY_NOTE.length
     // Room for all of this without the index, but not with it.
     const limit = Math.ceil((fixed + 200 + index.length / 2) / 4)
     await storage.updateConversation(convId, { context: { mode: 'tokens', limit, trimTo: 0.5 } })
@@ -741,8 +745,8 @@ describe('the index in a send', () => {
     expect(systemOf(f, 0)).toBe(CAPABILITY_NOTE)
     expect(bodyOf(f, 0)).not.toHaveProperty('tools')
 
-    await storage.updateConversation(convId, { abilities: { notes: false } })
-    await send('notes switched off')
+    await storage.updateConversation(convId, { abilities: { notes: false, history: false } })
+    await send('abilities switched off')
     expect(systemOf(f, 1)).toBe(CAPABILITY_NOTE)
     expect(bodyOf(f, 1)).not.toHaveProperty('tools')
 
@@ -751,6 +755,16 @@ describe('the index in a send', () => {
     expect(systemOf(f, 2) ?? '').not.toContain('notes_search')
     expect(bodyOf(f, 2)).not.toHaveProperty('tools')
     expect((await storage.getConversation(convId))!.notesIndex).toBeNull()
+  })
+
+  it('with notes off and history on, the chat has no index and no notes tools', async () => {
+    const f = stubFetch()
+    await put('shared/first', 'First note')
+    await storage.updateConversation(convId, { abilities: { notes: false } })
+    await send('hi')
+    expect(systemOf(f, 0)).toBe(`${CAPABILITY_NOTE}\n\n${historyAbility.instructions}`)
+    expect(bodyOf(f, 0).tools).toHaveLength(2)
+    expect(JSON.stringify(bodyOf(f, 0))).not.toContain('notes_')
   })
 
   it('systemFor gives the same text a send uses, so the header counts it', async () => {

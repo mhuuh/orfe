@@ -19,6 +19,15 @@ export const zeroUsage = (): Usage => ({
   cost: 0,
 })
 
+export const addUsage = (a: Usage, b: Usage, sign: 1 | -1 = 1): Usage => ({
+  promptTokens: a.promptTokens + sign * b.promptTokens,
+  completionTokens: a.completionTokens + sign * b.completionTokens,
+  cachedTokens: a.cachedTokens + sign * b.cachedTokens,
+  cacheWriteTokens: a.cacheWriteTokens + sign * b.cacheWriteTokens,
+  reasoningTokens: a.reasoningTokens + sign * b.reasoningTokens,
+  cost: a.cost + sign * b.cost,
+})
+
 export const DEFAULT_SETTINGS: Settings = {
   key: null,
   streaming: true,
@@ -69,6 +78,7 @@ export interface Storage {
   setDefaultContext(patch: Partial<ContextSetting>): Promise<void>
   deleteConversation(id: string): Promise<void>
   listMessages(conversationId: string): Promise<Message[]>
+  countMessages(conversationId: string): Promise<number>
   putMessage(m: Message): Promise<void>
   deleteMessage(id: string): Promise<Message | undefined>
   restoreMessage(m: Message): Promise<void>
@@ -179,6 +189,11 @@ export const storage: Storage = {
       .where('[conversationId+order]')
       .between([conversationId, -Infinity], [conversationId, Infinity])
       .toArray(),
+  countMessages: (conversationId) =>
+    db.messages
+      .where('[conversationId+order]')
+      .between([conversationId, -Infinity], [conversationId, Infinity])
+      .count(),
   async putMessage(m) {
     await db.messages.put(m)
   },

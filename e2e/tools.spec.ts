@@ -45,7 +45,7 @@ test('the notes tools ship: a model writes a note and reads it back', async ({ p
   await expect(page.getByText(/^Reply 2 /)).toBeVisible()
 
   const names = (api.chats[0].tools as { function: { name: string } }[]).map((t) => t.function.name)
-  expect(names).toEqual(['notes_search', 'notes_read', 'notes_write', 'notes_edit', 'notes_delete'])
+  expect(names).toEqual(['notes_search', 'notes_read', 'notes_write', 'notes_edit', 'notes_delete', 'history_search', 'history_read'])
   expect(api.chats[0].messages[0].content).toContain('notes_search before you say')
   expect(api.chats[1].messages.at(-1)).toMatchObject({ role: 'tool', content: 'Wrote chat/harbour. It is at version 1.' })
 
@@ -165,11 +165,11 @@ async function chatSettings(page: Page) {
   return page.getByRole('dialog', { name: 'Chat' })
 }
 
-test('switching notes off removes the tools from the request', async ({ page, api }) => {
+test('switching the abilities off removes the tools from the request', async ({ page, api }) => {
   await signIn(page)
   await send(page, 'hi')
   await expect(page.getByText(/^Reply 1 /)).toBeVisible()
-  expect(api.chats[0].tools).toHaveLength(5)
+  expect(api.chats[0].tools).toHaveLength(7)
 
   const sheet = await chatSettings(page)
   const notes = sheet.getByRole('switch', { name: 'Notes' })
@@ -178,12 +178,22 @@ test('switching notes off removes the tools from the request', async ({ page, ap
   await expect(sheet.getByText(/next reply cost more/)).toBeVisible()
   await notes.click()
   await expect(notes).not.toBeChecked()
+  await sheet.getByRole('switch', { name: 'History search' }).click()
   await sheet.getByRole('button', { name: 'Close' }).click()
 
   await send(page, 'again')
   await expect(page.getByText(/^Reply 2 /)).toBeVisible()
   expect(api.chats[1]).not.toHaveProperty('tools')
   expect(JSON.stringify(api.chats[1].messages)).not.toContain('notes_search')
+})
+
+test('the history tools ship: a search runs and its line says what it found', async ({ page, api }) => {
+  await signIn(page)
+  await send(page, `${TOOLCALL}:history_search:{"query":"harbour"}`)
+  await expect(page.getByText(/^Reply 2 /)).toBeVisible()
+  await expect(page.getByText('found no old messages')).toBeVisible()
+  expect(api.chats[1].messages.at(-1)).toMatchObject({ role: 'tool', content: expect.stringContaining('Found 0 messages') })
+  expect(api.chats[0].messages[0].content).toContain('history_search before you say')
 })
 
 test('a plain chat sends only the prompt and the messages', async ({ page, api }) => {
@@ -224,7 +234,7 @@ test('a plain chat sends only the prompt and the messages', async ({ page, api }
   await sheet.getByRole('button', { name: 'Close' }).click()
   await send(page, 'tools again')
   await expect(page.getByText(/^Reply 3 /)).toBeVisible()
-  expect(api.chats[2].tools).toHaveLength(5)
+  expect(api.chats[2].tools).toHaveLength(7)
 })
 
 test('Plain on flattens old steps in the request, and off brings them back', async ({ page, api }) => {
@@ -264,7 +274,7 @@ test("a prompt's Abilities row sets what its chats follow", async ({ page, api }
   await page.getByRole('button', { name: 'Chef', exact: true }).click()
   await send(page, 'hi')
   await expect(page.getByText(/^Reply 1 /)).toBeVisible()
-  expect(api.chats[0]).not.toHaveProperty('tools')
+  expect(api.chats[0].tools).toHaveLength(2)
 
   // The chat reads the prompt's value until it sets its own.
   const sheet = await chatSettings(page)
@@ -274,7 +284,7 @@ test("a prompt's Abilities row sets what its chats follow", async ({ page, api }
   await sheet.getByRole('button', { name: 'Close' }).click()
   await send(page, 'again')
   await expect(page.getByText(/^Reply 2 /)).toBeVisible()
-  expect(api.chats[1].tools).toHaveLength(5)
+  expect(api.chats[1].tools).toHaveLength(7)
 
   // The editor reads the switch back, and a delete's Undo keeps it.
   const openEditor = async () => {

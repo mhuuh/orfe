@@ -112,20 +112,20 @@ const TOOLS: Ability['tools'] = [
  * Null does count as left out: strict-mode models fill every optional field with it.
  */
 const notText = (v: unknown): boolean => v !== undefined && v !== null && typeof v !== 'string'
-const asArgs = (a: unknown): Args => (typeof a === 'object' && a !== null && !Array.isArray(a) ? (a as Args) : {})
+export const asArgs = (a: unknown): Args => (typeof a === 'object' && a !== null && !Array.isArray(a) ? (a as Args) : {})
 
 /** A non-blank string. Text that may be empty, like a body, is read with `raw`. */
-const word = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined)
+export const word = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined)
 const raw = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
 // Weak models send "3" for 3, "true" for true, and "a, b" for a list.
-const num = (v: unknown): number | undefined => {
+export const num = (v: unknown): number | undefined => {
   if (typeof v === 'number') return v
   return typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : undefined
 }
 const flag = (v: unknown): true | undefined => (v === true || v === 'true' ? true : undefined)
 /** Nothing usable counts as left out, so a model can't wipe a note's tags. Clearing them is Mikael's. */
-const list = (v: unknown): string[] | undefined => {
+export const list = (v: unknown): string[] | undefined => {
   const items: unknown[] = typeof v === 'string' ? v.split(',') : Array.isArray(v) ? v : []
   const tags = items.flatMap((t) => (typeof t === 'string' && t.trim() !== '' ? [t.trim()] : []))
   return tags.length > 0 ? tags : undefined
@@ -154,15 +154,15 @@ function changedLines(body: string, span: Span, appended: boolean): string {
 }
 
 /** Splits at line ends. A line longer than a page is cut, so every page fits and each is reachable. */
-function paginate(lines: string[]): string[] {
+export function paginate(lines: string[], chars = PAGE_CHARS): string[] {
   const pages: string[] = []
   let page = ''
   for (const line of lines) {
     let rest = line
     do {
-      const piece = safeCut(rest, PAGE_CHARS)
+      const piece = safeCut(rest, chars)
       rest = rest.slice(piece.length)
-      if (page !== '' && page.length + 1 + piece.length > PAGE_CHARS) {
+      if (page !== '' && page.length + 1 + piece.length > chars) {
         pages.push(page)
         page = ''
       }

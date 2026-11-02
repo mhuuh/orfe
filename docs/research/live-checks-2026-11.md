@@ -231,10 +231,19 @@ All 24 queries, 100 chats, in ms: the 119, and 96, ja 102, memory 182, project 1
 
 All 24 queries, in ms: the 128, and 117, ja 117, memory 202, project 118, window 106, kissa 207, koira 105, zebra 107, kissoille 265, talossa 135, kirjastossa 42, järvellä 105, ystävälle 91, metsästä 109, kirja 187, "kissa koira" 237, "memory project" 238, "talo järvi" 253, "kirja window" 256, then the four multi-form queries in the table above.
 
-**The key limit.** A search reads at most 24,000 keys, shared between its tokens, and never over 4,000 for one token. The time of a search is almost all key reads, at about 16 microseconds per key under this throttle. The cost: in a query with many tokens, a capped word reaches only its newest 2,000 to 3,000 rows. The re-review measured what that does to the top 25 at this limit: `memory cache ...` kept 17 of 25, `kissa kissan ...` 14 of 25, and `the and of ...` and `talo talon ...` 25 of 25. Queries of one or two words read under 24,000 keys, so they do not change.
+**The key limit.** A search reads at most 24,000 keys, shared between its tokens, and never over 4,000 for one token. The time of a search is almost all key reads, at about 16 microseconds per key under this throttle. The cost: in a query with many tokens, a capped word reaches only its newest rows, and at worst 1,000 rows per token, at 24 distinct tokens. The re-review measured what that does to the top 25 at this limit: `memory cache ...` kept 17 of 25, `kissa kissan ...` 14 of 25, and `the and of ...` and `talo talon ...` 25 of 25. Queries of one or two words read under 24,000 keys, so they do not change.
 
 **The clock after the read.** A slice is now the batch read plus at most the budget. Before, a read that used up the 30 ms left the slice one message, so a clean pass read the same 25 messages again and again. With a controlled clock, a 31 ms read took 60 slices for 60 messages, and now takes 3 or fewer. The clean pass line above is on the bench so that the phone run shows this.
 
 **Two more rules.** A stored place holds its format, and a place of another format is ignored. A message with no usable `createdAt` gets `n` from time 0, so a hand-edited backup can't stop a pass.
 
 **Known and left as it is.** In a very long chat, reads of `messages` can queue behind a chat delete: `index` holds `messages` while it waits for `removeChat`, 5.5 s for a 20k chat here, about 0.5 s at 2,000 messages. So a reply sent right after such a delete can start late.
+
+## History search on real models (2026-11-02)
+
+Real tool turns through `sendUserMessage`, in a seeded chat of 86 messages with the window start near the end, and one note that holds nothing on the subject. Four questions on Claude Haiku 5.5 and four on GPT-5.4 mini, then one plain search and one digest alone. Total spend about $0.014, by the sum of the usage figures.
+
+- **Which tool.** All 8 questions reached `history_search`, and all 8 answers were right. GPT went to `history_search` first on all 4, and Haiku on 3 of 4. Haiku went to `notes_search` first once, on "Did I ever tell you where the brass key was found?", then searched history next. On 4 turns a model also ran a `notes_search` after the history search, and it found nothing. That costs one short step and no harm.
+- **Several forms.** Both models did it, unasked by Mikael. Haiku: `kissojen kissat kissan kissoille nimet nimi`, and for an English question it also translated: `ferry lautta lautan lauttaa laiva laivan`. GPT: `kissa nimet kissojen`, and `Mira miran miralle`.
+- **Digest.** Both models used `digest` on their own for "an overview of what happened with Mira". `google/gemini-3.1-flash-lite` wrote a right digest with real ids, from 9 hits, in 2,752 characters of request. The digest alone cost $0.0009 with `reasoningTokens` 0. Its usage went into the chat's totals. Haiku then read a range with `history_read` to check it, 50 messages in one page.
+- **The default model holds.** The catalog still lists `google/gemini-3.1-flash-lite` with a 1M context and with reasoning not mandatory.

@@ -2,6 +2,7 @@ import type { ModelInfo } from '../catalog'
 import { hashText } from '../hash'
 import { ruleFor } from '../modelRules'
 import type { Conversation, Message, Prompt, ToolPart } from '../types'
+import { historyAbility } from './history'
 import { notesAbility } from './notes'
 import { outcome } from './outcome'
 
@@ -20,6 +21,12 @@ export interface AbilityCtx {
   signal: AbortSignal
   /** True when this page of this note, at this version, is whole in what this request sends. */
   wholeCopy(path: string, version: number, page: number): boolean
+  /** The stored messages this reply's requests are built from, by order. They hold still for the whole reply. */
+  history: Message[]
+  /** Where the sent window starts. `windowOf(history, startId)` is what the request holds. */
+  startId: string | null
+  /** Finished calls of this tool in this run. */
+  callsMade(name: string): number
 }
 
 /** The words for one tool line: while running, when done, and the line a model reads after a flatten. */
@@ -55,7 +62,7 @@ export interface Ability {
 }
 
 /** Fixed order. This order sets the order of the tools JSON. */
-const SHIPPED: Ability[] = [notesAbility]
+const SHIPPED: Ability[] = [notesAbility, historyAbility]
 
 export let ABILITIES: Ability[] = SHIPPED
 

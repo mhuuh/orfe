@@ -8,7 +8,7 @@ import { notes, writeResult, type UndoReport } from './notes/store'
 import { mergeReasoning, streamChat, type ChatRequest, type OutMessage, type StreamEvent } from './openrouter'
 import { wholeInWindow } from './retention'
 import { searchIndex, SLICE_BUDGET_MS } from './search/termIndex'
-import { db, newId, storage } from './storage'
+import { addUsage, db, newId, storage } from './storage'
 import { systemFor, systemText } from './system'
 import type { ContentPart, Conversation, LastRequest, Message, Reasoning, ToolPart, Usage, Version } from './types'
 import { editedVersion, settled, settledVersion, STOPPED, withActive, withNewVersion, withoutActiveVersion, withVersionAt } from './versions'
@@ -280,17 +280,6 @@ function parseArgs(raw: string): unknown {
     return raw.trim() === '' ? {} : JSON.parse(raw)
   } catch {
     return raw
-  }
-}
-
-function addUsage(a: Usage, b: Usage, sign: 1 | -1 = 1): Usage {
-  return {
-    promptTokens: a.promptTokens + sign * b.promptTokens,
-    completionTokens: a.completionTokens + sign * b.completionTokens,
-    cachedTokens: a.cachedTokens + sign * b.cachedTokens,
-    cacheWriteTokens: a.cacheWriteTokens + sign * b.cacheWriteTokens,
-    reasoningTokens: a.reasoningTokens + sign * b.reasoningTokens,
-    cost: a.cost + sign * b.cost,
   }
 }
 
@@ -919,6 +908,10 @@ async function run(a: RunArgs): Promise<void> {
     return wholeInWindow([...a.history, turn], a.startId, path, noteVersion, page, sent)
   }
 
+  /** Calls of this tool that this run finished. A refused call does not count, and a Continue starts at 0, as with rounds. */
+  const callsMade = (name: string): number =>
+    content.slice(a.initial.length).filter((p) => isTool(p) && p.name === name && p.status === 'done').length
+
   /** A Continue's old reply and the line. Set at its first request, so each round extends the one before it. */
   let resumed: OutMessage[] | null = null
 
@@ -1118,7 +1111,18 @@ async function run(a: RunArgs): Promise<void> {
       if (controller.signal.aborted) return
     }
     const raw = typeof part.args === 'string' ? part.args : JSON.stringify(part.args)
-    const ctx = { conversationId: conversation.id, messageId, callId: part.callId, model: part.model, key, signal: controller.signal, wholeCopy }
+    const ctx = {
+      conversationId: conversation.id,
+      messageId,
+      callId: part.callId,
+      model: part.model,
+      key,
+      signal: controller.signal,
+      wholeCopy,
+      history: a.history,
+      startId: a.startId,
+      callsMade,
+    }
     const result = await runTool(part.name, raw, ctx, a.enabled)
     // A stopped tool can hand back any text, so its text does not count.
     await closePart(part.callId, controller.signal.aborted ? await endAtStop(part.callId, messageId) : resultOf(result))

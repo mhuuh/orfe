@@ -142,7 +142,7 @@ describe('registry', () => {
     setAbilitiesForTest([])
     expect(ABILITIES).toEqual([])
     setAbilitiesForTest()
-    expect(ABILITIES.map((a) => a.id)).toEqual(['notes'])
+    expect(ABILITIES.map((a) => a.id)).toEqual(['notes', 'history'])
   })
 })
 

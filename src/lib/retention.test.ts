@@ -473,6 +473,9 @@ describe('repeat reads in a real reply', () => {
     key: 'k',
     signal: new AbortController().signal,
     wholeCopy: () => false,
+    history: [],
+    startId: null,
+    callsMade: () => 0,
   }
   const write = (body: string) =>
     notes.write({ path: P, conversationId: convId }, { body, description: 'Big' }, YOU)
