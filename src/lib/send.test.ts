@@ -100,6 +100,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   setAbilitiesForTest()
   setAlreadyDoneForTest()
   setModelRulesForTest()
@@ -254,6 +255,32 @@ describe('generate', () => {
     expect(await recoverInterrupted()).toBe(0)
   })
 
+  it('recovery re-reads each message, so it never writes back an old copy', async () => {
+    const m = await storage.appendMessage(convId, 'assistant', { id: newId(), content: [], status: 'streaming', createdAt: 1 })
+    const read = storage.listMessages.bind(storage)
+    vi.spyOn(storage, 'listMessages').mockImplementationOnce(async (id) => {
+      const rows = await read(id)
+      await storage.mutateMessage(m.id, (x) => ({ ...x, pinned: true }))
+      return rows
+    })
+    expect(await recoverInterrupted()).toBe(1)
+    const after = (await db.messages.get(m.id))!
+    expect(after.versions[0].status).toBe('interrupted')
+    expect(after.pinned).toBe(true)
+  })
+
+  it('a note row that breaks the index stops no send: the stored index goes out', async () => {
+    await storage.updateConversation(convId, { nextModel: T.id, notesIndex: 'The stored index.' })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(notes, 'list').mockRejectedValue(new Error('bad row'))
+    const f = stubFetch(() => sse(reply('fine')))
+    await sendUserMessage(convId, 'hi', { reply: true, model: T })
+
+    expect((await lastMsg()).versions[0].status).toBe('done')
+    expect(bodyOf(f, 0).messages[0].content).toContain('The stored index.')
+    expect(log).toHaveBeenCalled()
+  })
+
   it('adds usage to conversation totals', async () => {
     stubFetch(() => sse([...reply('a')]), () => sse([...reply('b')]))
     await sendUserMessage(convId, 'one', { reply: true, model: A })
@@ -379,7 +406,7 @@ describe('generate', () => {
   })
 
   it('throttles intermediate writes to at most one per 200 ms', async () => {
-    const put = vi.spyOn(storage, 'putMessage')
+    const put = vi.spyOn(db.messages, 'put')
     stubFetch(() =>
       sse([
         ev({ choices: [{ delta: { content: 'a' } }] }),
@@ -464,7 +491,7 @@ describe('generate', () => {
     const v0: Version = { id: newId(), content: [], status: 'streaming', createdAt: 1 }
     const v1: Version = { id: newId(), content: [], status: 'done', createdAt: 2 }
     const m = await storage.appendMessage(convId, 'assistant', v0)
-    await storage.putMessage({ ...m, versions: [v0, v1] })
+    await db.messages.put({ ...m, versions: [v0, v1] })
     await Promise.all([
       patchVersion(m.id, v0.id, { status: 'done' }),
       db.transaction('rw', db.messages, async () => {
@@ -2250,9 +2277,9 @@ describe('rerolls, deletes and edits', () => {
 
   it('a throw after the undo puts the writes back', async () => {
     const m = await written('chat/harbour')
-    const list = vi.spyOn(notes, 'list').mockRejectedValueOnce(new Error('database gone'))
+    const broken = vi.spyOn(storage, 'getSettings').mockRejectedValueOnce(new Error('database gone'))
     await expect(generate(convId, { kind: 'reroll', messageId: m.id }, T)).rejects.toThrow('database gone')
-    list.mockRestore()
+    broken.mockRestore()
     expect(await notes.read(ref('chat/harbour'))).toBeDefined()
     expect((await firstSteps())[0].undone).toBe(false)
     expect(isGenerating(convId)).toBe(false)

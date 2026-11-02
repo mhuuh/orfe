@@ -52,7 +52,7 @@ describe('storage', () => {
     const m1 = await storage.appendMessage(c.id, 'user', v('a'))
     const m2 = await storage.appendMessage(c.id, 'assistant', v('b'))
     const m3 = await storage.appendMessage(c.id, 'user', v('c'))
-    await storage.putMessage({ ...m1, order: 10 })
+    await db.messages.put({ ...m1, order: 10 })
     const other = await storage.createConversation()
     await storage.appendMessage(other.id, 'user', v('x'))
     const list = await storage.listMessages(c.id)
@@ -110,6 +110,7 @@ describe('storage', () => {
       tidying: true,
       lastTidyAt: null,
       lastTidyRun: null,
+      lastTidyResult: null,
       summaryModel: 'google/gemini-3.1-flash-lite',
       tidyModel: 'anthropic/claude-sonnet-5.5',
       vaultUsage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, cost: 0 },
@@ -147,7 +148,7 @@ describe('storage', () => {
     const c = await storage.createConversation()
     const m = await storage.appendMessage(c.id, 'assistant', { ...v('a'), status: 'streaming' })
     const stale = { ...m }
-    await storage.putMessage({ ...m, versions: [{ ...m.versions[0], status: 'done' }] })
+    await db.messages.put({ ...m, versions: [{ ...m.versions[0], status: 'done' }] })
     const next = await storage.mutateMessage(stale.id, (x) => ({ ...x, pinned: true }))
     expect(next?.versions[0].status).toBe('done')
     const stored = await db.messages.get(m.id)

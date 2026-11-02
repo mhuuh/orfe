@@ -84,7 +84,6 @@ export interface Storage {
   setDefaultContext(patch: Partial<ContextSetting>): Promise<void>
   deleteConversation(id: string): Promise<void>
   listMessages(conversationId: string): Promise<Message[]>
-  putMessage(m: Message): Promise<void>
   deleteMessage(id: string): Promise<Message | undefined>
   restoreMessage(m: Message): Promise<void>
   /** Re-reads the message inside a write transaction and stores what `fn` returns. */
@@ -207,9 +206,6 @@ export const storage: Storage = {
       .where('[conversationId+order]')
       .between([conversationId, -Infinity], [conversationId, Infinity])
       .toArray(),
-  async putMessage(m) {
-    await db.messages.put(m)
-  },
   async deleteMessage(id) {
     return db.transaction('rw', db.messages, async () => {
       const m = await db.messages.get(id)

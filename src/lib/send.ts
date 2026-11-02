@@ -204,12 +204,14 @@ export async function recoverInterrupted(): Promise<number> {
   for (const c of await storage.listConversations()) {
     for (const m of await storage.listMessages(c.id)) {
       if (!m.versions.some((v) => v.status === 'streaming')) continue
-      const versions = m.versions.map((v) => {
-        if (v.status !== 'streaming') return v
-        count++
-        return { ...v, status: 'interrupted' as const }
-      })
-      await storage.putMessage({ ...m, versions })
+      await storage.mutateMessage(m.id, (now) => ({
+        ...now,
+        versions: now.versions.map((v) => {
+          if (v.status !== 'streaming') return v
+          count++
+          return { ...v, status: 'interrupted' as const }
+        }),
+      }))
     }
   }
   return count
@@ -628,10 +630,15 @@ async function startReply(
   /** The index moves only here: at a cold moment, a trim or an undo, where the prefix is broken anyway. */
   let indexFresh = false
   const refreshIndex = async (): Promise<void> => {
-    notesIndex = buildIndex(await notes.list('shared'), await notes.list(conversationId))
-    await storage.updateConversation(conversationId, { notesIndex })
-    system = systemText(conversation, prompt, model, notesIndex, summaryBlock)
-    indexFresh = true
+    try {
+      notesIndex = buildIndex(await notes.list('shared'), await notes.list(conversationId))
+      await storage.updateConversation(conversationId, { notesIndex })
+      system = systemText(conversation, prompt, model, notesIndex, summaryBlock)
+      indexFresh = true
+    } catch (e) {
+      // The stored index still goes out. A send never fails with the index.
+      console.error('index refresh failed', e)
+    }
   }
 
   // The stored start. For a reroll before it (nothing in the cut is at or after the start),
