@@ -8,5 +8,6 @@ dev-dist/
 test-results/
 playwright-report/
 
-# Local test keys. The repo is public.
+# Local test keys and backups of real data. The repo is public.
 *.key
+orfe-backup-*.json

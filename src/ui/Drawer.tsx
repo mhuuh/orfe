@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { deleteChat, restoreChat } from '../lib/send'
 import { backupDue } from '../lib/backup'
+import { notes } from '../lib/notes/store'
 import { db, storage } from '../lib/storage'
 import { NoteSheet } from './NoteSheet'
 import { ReviewSheet } from './ReviewSheet'
@@ -29,13 +30,14 @@ export function Drawer({ open, onClose, currentId, onSelect, onNew, onSettings, 
   const convs = useLiveQuery(() => storage.listConversations(), [], [])
   const toast = useToast()
   const due = useLiveQuery(async () => {
-    // Prompts have no updatedAt index; there are few of them.
-    const [settings, newestChat, prompts] = await Promise.all([
+    // Prompts and notes have no updatedAt index; there are few of them.
+    const [settings, newestChat, prompts, vault] = await Promise.all([
       storage.getSettings(),
       db.conversations.orderBy('updatedAt').last(),
       db.prompts.toArray(),
+      notes.all(),
     ])
-    const lastChange = Math.max(newestChat?.updatedAt ?? 0, ...prompts.map((p) => p.updatedAt))
+    const lastChange = Math.max(newestChat?.updatedAt ?? 0, ...[...prompts, ...vault].map((row) => row.updatedAt))
     return backupDue(settings, lastChange, Date.now())
   }, [open])
   const [menuId, setMenuId] = useState<string | null>(null)

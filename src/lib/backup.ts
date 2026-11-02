@@ -32,10 +32,13 @@ function scrub(row: unknown): unknown {
 /** Walks `db.tables`, so a table added later is in the file with no change here. Never writes the key. */
 export async function exportBackup(): Promise<Blob> {
   const tables: Record<string, unknown[]> = {}
-  for (const t of kept()) {
-    const rows = await t.toArray()
-    tables[t.name] = t.name === 'settings' ? rows.map(scrub) : rows
-  }
+  // One read transaction, so a reply or a summary pass can't land between two tables.
+  await db.transaction('r', kept(), async () => {
+    for (const t of kept()) {
+      const rows = await t.toArray()
+      tables[t.name] = t.name === 'settings' ? rows.map(scrub) : rows
+    }
+  })
   const file: BackupFile = { format: FORMAT, version: VERSION, exportedAt: Date.now(), tables }
   return new Blob([JSON.stringify(file)], { type: 'application/json' })
 }

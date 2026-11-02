@@ -81,6 +81,18 @@ describe('backup', () => {
     expect((await undoReplyWrites(reply.id, (await db.messages.get(reply.id))!.versions)).undone).toEqual(['call_1'])
   })
 
+  it('reads every table at one moment, so a write can not land between two of them', async () => {
+    const chat = await storage.createConversation({ title: 'A' })
+    const running = exportBackup()
+    await db.transaction('rw', db.conversations, db.messages, async () => {
+      await db.conversations.put({ ...chat, id: 'late' })
+      await db.messages.put({ id: 'late-m', conversationId: 'late', order: 1, role: 'user', versions: [], activeVersion: 0, pinned: false, createdAt: 1 })
+    })
+    const { tables } = JSON.parse(await (await running).text()) as { tables: Record<string, { id: string }[]> }
+    const has = (name: string, id: string) => tables[name].some((r) => r.id === id)
+    expect(has('messages', 'late-m')).toBe(has('conversations', 'late'))
+  })
+
   it('merge keeps rows that are not in the file', async () => {
     const a = await storage.createConversation({ title: 'A' })
     const file = await exportBackup()

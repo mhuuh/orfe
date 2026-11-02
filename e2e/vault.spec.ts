@@ -332,6 +332,21 @@ test('a link in a note opens that note', async ({ page }) => {
   await expect(note.getByText('Boats at dawn.')).toBeVisible()
 })
 
+test('a change to a note makes a backup due, with no chat or prompt changed', async ({ page }) => {
+  await signIn(page)
+  await page.evaluate(async () => {
+    const [notesUrl, storageUrl] = ['/orfe/src/lib/notes/store.ts', '/orfe/src/lib/storage.ts']
+    const { notes, YOU } = (await import(/* @vite-ignore */ notesUrl)) as typeof import('../src/lib/notes/store')
+    const { db, storage } = (await import(/* @vite-ignore */ storageUrl)) as typeof import('../src/lib/storage')
+    const day = 86_400_000
+    await storage.setSettings({ lastBackupAt: Date.now() - 15 * day })
+    await db.conversations.toCollection().modify({ updatedAt: Date.now() - 20 * day })
+    await notes.write({ path: 'shared/new', conversationId: 'shared' }, { body: 'x', description: 'x', isNew: true }, YOU)
+  })
+  await page.getByRole('button', { name: 'Open menu' }).click()
+  await expect(page.getByText('Back up your data. It has been over 14 days.')).toBeVisible()
+})
+
 test('the end of a reply wakes the tidy run, once', async ({ page, api }) => {
   await signIn(page)
   const broken = JSON.stringify({ path: 'shared/plot-threads', description: 'Threads', body: 'See [[shared/nowhere]].' })
