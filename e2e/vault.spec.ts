@@ -347,7 +347,8 @@ test('the end of a reply wakes the tidy run, once', async ({ page, api }) => {
   expect(api.passes).toHaveLength(1)
 })
 
-test('a note body is sanitised', async ({ page }) => {
+test('a note body is sanitised', async ({ page, api }) => {
+  api.payload = true
   await signIn(page)
   const bad = JSON.stringify({ path: 'chat/bad', description: 'Bad', body: 'Hi <img src=x onerror="window.pwned=1"><script>window.pwned=1</script>' })
   await send(page, `${TOOLCALL}:notes_write:${bad}`)
@@ -685,6 +686,7 @@ test('settings pick the tidy model and show the vault usage', async ({ page, api
 
 test('a card shows model text as plain text, and the merged text is sanitised', async ({ page, api }) => {
   const bad = '<img src=x onerror="window.pwned=1">'
+  api.payload = true
   api.tidy = (sent) => mergeThem(sent, { body: `Boats at dawn.\n\nGulls.\n\n${bad}`, reason: `<b>Bold</b> ${bad}`, path: 'shared/<b>x' })
   await signIn(page)
   await modelWritesNote(page, 2, { path: 'shared/harbour', description: 'The harbour', body: 'Boats at dawn.\n\nGulls.' })
