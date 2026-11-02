@@ -158,6 +158,22 @@ describe('backup', () => {
     expect((await storage.getSettings()).key).toBe('sk-or-newer')
   })
 
+  it('keeps the tidy clock and the Undo line on this phone', async () => {
+    const run = { runId: 'mine', count: 3 }
+    await storage.setSettings({ lastTidyAt: 5, lastTidyRun: run })
+    const file = await exportBackup()
+    const row = JSON.parse(await file.text()).tables.settings[0]
+    expect(row.value).not.toHaveProperty('lastTidyAt')
+    expect(row.value).not.toHaveProperty('lastTidyRun')
+
+    const forged = { ...row, value: { ...row.value, lastTidyAt: 1, lastTidyRun: { runId: 'old', count: 9 } } }
+    const blob = new Blob([JSON.stringify({ format: 'orfe-backup', version: 1, exportedAt: 1, tables: { settings: [forged] } })])
+    await importBackup(blob, 'replace')
+    const s = await storage.getSettings()
+    expect(s.lastTidyAt).toBe(5)
+    expect(s.lastTidyRun).toEqual(run)
+  })
+
   it('does not let a file overwrite lastBackupAt', async () => {
     await storage.setSettings({ lastBackupAt: 5 })
     const file = await exportBackup()

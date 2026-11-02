@@ -1084,6 +1084,24 @@ describe('a move with an expected version', () => {
   })
 })
 
+describe('a tidy move and old paths', () => {
+  const tidy: Writer = { writer: 'tidy', messageId: null, callId: null, runId: 'r1' }
+
+  it('a tidy move is refused on an old path that any chat keeps, and a tool move is not', async () => {
+    const a = await create(shared('a'))
+    await create(shared('old'))
+    okNote(await notes.move({ path: 'shared/old', conversationId: 'c9' }, 'chat/mine', YOU))
+    expect(refusal(await notes.move(refOf(a, 'tidy-no-chat'), 'shared/old', tidy))).toMatch(/belongs to/)
+    expect(okNote(await notes.move(shared('a'), 'shared/old', model())).path).toBe('old')
+  })
+
+  it('a tidy move back onto its own old path goes through', async () => {
+    await create(shared('a'))
+    const moved = okNote(await notes.move(shared('a'), 'shared/b', YOU))
+    expect(okNote(await notes.move(refOf(moved, 'tidy-no-chat'), 'shared/a', tidy)).path).toBe('a')
+  })
+})
+
 describe('revertRun', () => {
   const tidy = (runId: string): Writer => ({ writer: 'tidy', messageId: null, callId: null, runId })
   const seed = async (path = 'a') => {
@@ -1224,11 +1242,34 @@ describe('propose', () => {
     expect(await notes.propose(merge('shared/a'), seen(a, b))).toBe(true)
   })
 
+  it('refuses a path that a chat note keeps as an old path, on any chat', async () => {
+    const a = await create(shared('a'))
+    const b = await create(shared('b'))
+    await create(shared('old'))
+    okNote(await notes.move({ path: 'shared/old', conversationId: 'c9' }, 'chat/mine', YOU))
+    expect(await notes.propose(row([a.id, b.id], { kind: 'merge', mergedBody: 'x', path: 'shared/old' }), seen(a, b))).toBe(false)
+  })
+
   it('adds the same kind for the same notes only once', async () => {
     const a = await create(shared('a'))
     const b = await create(shared('b'))
     expect(await notes.propose(row([a.id, b.id]), seen(a, b))).toBe(true)
     expect(await notes.propose(row([b.id, a.id]), seen(a, b))).toBe(false)
     expect(await notes.propose(row([a.id, b.id], { kind: 'merge', mergedBody: 'x', path: 'shared/a' }), seen(a, b))).toBe(true)
+    expect(await db.proposals.count()).toBe(2)
+  })
+
+  it('a fresh merge of the same notes replaces a row with another body, and the same body changes nothing', async () => {
+    const a = await create(shared('a'))
+    const b = await create(shared('b'))
+    const merge = (mergedBody: string) => row([a.id, b.id], { kind: 'merge', mergedBody, path: 'shared/a' })
+    const old = merge('old body')
+    expect(await notes.propose(old, seen(a, b))).toBe(true)
+    expect(await notes.propose(merge('old body'), seen(a, b))).toBe(false)
+    expect((await db.proposals.toArray()).map((p) => p.id)).toEqual([old.id])
+
+    const fresh = merge('new body')
+    expect(await notes.propose(fresh, seen(a, b))).toBe(true)
+    expect(await db.proposals.toArray()).toEqual([fresh])
   })
 })

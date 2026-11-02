@@ -79,7 +79,10 @@ export interface NoteStore {
   write(ref: NoteRef, input: WriteInput, by: Writer): Promise<Result>
   edit(ref: NoteRef, change: EditChange, by: Writer): Promise<Result>
   remove(ref: NoteRef, by: Writer): Promise<Result>
-  /** `expectedVersion`: refused if the note is at another version. A tool move has none: it changes no words. */
+  /**
+   * `expectedVersion`: refused if the note is at another version. A tool move has none: it changes
+   * no words. A move in a tidy run (`by.runId`) also keeps off the old paths of notes in every chat.
+   */
   move(ref: NoteRef, newPath: string, by: Writer, expectedVersion?: number): Promise<Result>
   /** Off is refused unless `by.writer` is 'you'. */
   setProtected(id: string, on: boolean, by: Writer): Promise<Result>
@@ -94,7 +97,8 @@ export interface NoteStore {
   revertRun(runId: string, by?: Writer): Promise<RevertReport>
   /**
    * Adds a proposal if each note is live, not protected and still at the version in `seen`, and the
-   * merge's path is free or held by one of its notes. The same kind for the same notes is added once.
+   * merge's path is free or held by one of its notes. The same kind for the same notes is added
+   * once. A new merged body replaces the old row.
    */
   propose(p: Proposal, seen: Map<string, number>): Promise<boolean>
   /** Brings a note out of Trash to its own place, as a later write. Refused while another note holds that place. */
@@ -141,6 +145,16 @@ const GONE = 'Error: This note is gone. Use notes_search to find it.'
 
 /** Where a note is, in the form `aliases` keeps. */
 const place = (n: Pick<Note, 'shelf' | 'path'>): string => `${n.shelf}/${n.path}`
+
+/**
+ * A live note, on any shelf and not among `ids`, that keeps this place as an old path. `locate`
+ * looks only as far as one chat sees. A run belongs to no chat, so it must not take a path that a
+ * link in some chat still leads through.
+ */
+const oldPathHolder = (ids: string[], shelf: string, path: string): Promise<Note | undefined> => {
+  const old = lower(`${shelf}/${path}`)
+  return db.notes.filter((n) => n.deletedAt === null && !ids.includes(n.id) && n.aliases.some((a) => lower(a) === old)).first()
+}
 
 /** The next state of a note. A write always raises the version, an undo too. */
 function bump(prev: Note, patch: Partial<Note>): Note {
@@ -519,7 +533,9 @@ export const notes: NoteStore = {
         return refuse(`Error: The note is now at version ${prev.version}, not ${expectedVersion}. Look at it again, then move it.`)
       }
       const holder = await locate(to.shelf, to.path, ref.conversationId)
-      if (holder && holder.id !== prev.id) return refuse(`Error: That path belongs to ${shownPath(holder)}. Pick another path.`)
+      const far = by.runId === undefined ? undefined : await oldPathHolder([prev.id], to.shelf, to.path)
+      const other = holder && holder.id !== prev.id ? holder : far
+      if (other) return refuse(`Error: That path belongs to ${shownPath(other)}. Pick another path.`)
       if (prev.shelf === 'shared' && to.shelf !== 'shared' && by.writer !== 'you') {
         return refuse('Error: Only Mikael can move a note from the shared shelf to a chat. Pick a path under shared/, or write a new chat note that links to it.')
       }
@@ -571,12 +587,16 @@ export const notes: NoteStore = {
       const rows = await db.notes.bulkGet(p.noteIds)
       if (rows.some((n) => !n || n.deletedAt !== null || n.protected || n.version !== seen.get(n.id))) return false
       if (p.path !== undefined) {
-        const holder = await find({ path: p.path, conversationId: (rows[0] as Note).shelf })
-        if (holder && !p.noteIds.includes(holder.id)) return false
+        const conversationId = (rows[0] as Note).shelf
+        const holder = await find({ path: p.path, conversationId })
+        const at = shelfOf(p.path, conversationId)
+        if (!at || (holder && !p.noteIds.includes(holder.id)) || (await oldPathHolder(p.noteIds, at.shelf, at.path))) return false
       }
       const wanted = [...p.noteIds].sort()
-      const same = await db.proposals.filter((o) => o.kind === p.kind && sameList([...o.noteIds].sort(), wanted)).count()
-      if (same > 0) return false
+      const same = await db.proposals.filter((o) => o.kind === p.kind && sameList([...o.noteIds].sort(), wanted)).toArray()
+      if (same.some((o) => o.mergedBody === p.mergedBody)) return false
+      // A note changed, so the old row can no longer apply. The new one takes its place.
+      await db.proposals.bulkDelete(same.map((o) => o.id))
       await db.proposals.add(p)
       return true
     })

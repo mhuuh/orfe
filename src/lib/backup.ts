@@ -9,7 +9,7 @@ const DAY = 86_400_000
 /** Tables that rebuild by themselves. */
 const SKIP = new Set(['cache', 'searchDocs'])
 /** Settings fields that belong to this phone. A file never sets or reads them. */
-const LOCAL_ONLY = ['key', 'lastBackupAt'] as const
+const LOCAL_ONLY = ['key', 'lastBackupAt', 'lastTidyAt', 'lastTidyRun'] as const
 
 interface BackupFile {
   format: typeof FORMAT
@@ -73,10 +73,10 @@ export async function importBackup(file: Blob, mode: 'merge' | 'replace'): Promi
       const rows = data.tables[t.name]
       if (t.name === 'settings') {
         if (mode !== 'replace' || !Array.isArray(rows)) continue
-        // Rows are keyed by `k`; the key and backup time of this phone go back in after the swap.
+        // Rows are keyed by `k`; what belongs to this phone goes back in after the swap.
         await t.clear()
         await t.bulkPut(rows)
-        await storage.setSettings({ key: own.key, lastBackupAt: own.lastBackupAt })
+        await storage.setSettings(Object.fromEntries(LOCAL_ONLY.map((f) => [f, own[f]])))
         continue
       }
       // A table the file does not have (an older backup) is left as it is, even on replace.

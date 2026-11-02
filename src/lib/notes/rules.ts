@@ -10,6 +10,7 @@ export const MAX_PATH = 200
 export const MAX_DESCRIPTION = 200
 /** Most of a model's own text that a tool result repeats back. */
 const MAX_ECHO = 100
+const ONE_LINE = 'Error: The description must be one line. Cut it to a single short line, then write again.'
 /** Refusal for a text change to a protected note. */
 export const PROTECTED = 'Error: This note is protected. Move or tag it, or write a new note that links to it.'
 
@@ -132,11 +133,13 @@ export function nearMatch(path: string, existing: string[]): string | null {
   return null
 }
 
-/** The size rule for a description. A separate check: an edit that leaves one alone must pass. */
+/** The one-line and size rules for a model's description. A separate check: an edit that leaves one alone must pass. */
 export function checkDescription(description: string, writer: string): string | null {
-  const length = description.trim().length
-  if (writer === 'you' || length <= MAX_DESCRIPTION) return null
-  return `Error: The description is ${length} characters. The limit is ${MAX_DESCRIPTION}. Shorten it to one short line, then write again.`
+  const text = description.trim()
+  if (writer === 'you') return null
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text)) return ONE_LINE
+  if (text.length <= MAX_DESCRIPTION) return null
+  return `Error: The description is ${text.length} characters. The limit is ${MAX_DESCRIPTION}. Shorten it to one short line, then write again.`
 }
 
 /**
@@ -165,7 +168,7 @@ export function checkWrite(
     return 'Error: A note needs a description. Add one line that says what the note holds, then write again.'
   }
   if (desc.includes('\n')) {
-    return 'Error: The description must be one line. Cut it to a single short line, then write again.'
+    return ONE_LINE
   }
   if (writer !== 'you' && next.body.length > MAX_BODY) {
     return `Error: The body is ${next.body.length} characters. The limit is ${MAX_BODY}. Shorten it, or split it into two notes that link to each other.`

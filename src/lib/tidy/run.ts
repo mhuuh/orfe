@@ -8,13 +8,15 @@ import type { Note, Proposal, Settings } from '../types'
 import { lintNotes, selectForRun, type Finding } from './lint'
 
 export const DAY = 86_400_000
-/** The longest reply. It must hold a whole merged note, in JSON, plus the other actions. */
-export const TIDY_MAX_TOKENS = 6000
+/** The longest reply: reasoning, two long merges in JSON and the other actions. Only what comes back is paid for. */
+export const TIDY_MAX_TOKENS = 9000
 /** A call that takes longer stops. */
 export const RUN_MS = 120_000
 const MAX_REASON = 300
 const MAX_NEW_TAGS = 8
 const MAX_TAG = 40
+/** A clock this far behind the last run is a second tab, not a clock that went back. */
+const CLOCK_MARGIN = 60_000
 /** Where the fingerprints of handled findings live. A row in `db.cache`: losing it costs one run. */
 const HANDLED_KEY = 'tidy-handled'
 /** Stands in for a chat, so that the store's rule refuses a move from the shared shelf down to a chat. */
@@ -43,7 +45,7 @@ Rules:
 - A [[path]] in a note is a link. A broken link points to a path that no note holds. If one note is clearly what the link means, move that note to the link's path. If none is, leave it.
 - Near-identical paths: if the notes are two copies or two parts of one thing, propose a merge. If they are different notes, leave them or move one to a clearer path.
 - An oversized note can stay as it is.
-- A merge's "body" must hold every non-empty line of every source note, character for character, in any order. A line that stands twice in one note stands twice in the body. A line two notes share may stand once. Add no words of your own. The body may be at most ${MAX_BODY} characters.
+- A merge's "body" must hold every non-empty line of every source note, character for character, and nothing else. Keep each note's lines in their order, and keep blank lines. A line that stands twice in one note stands twice in the body. A line two notes share may stand once. Add no heading, no summary and no words of your own. The body may be at most ${MAX_BODY} characters. If you can't do all this, make no merge.
 - Propose a delete only for a note that is empty, or that says nothing another note does not say word for word.
 - Change only what the findings call for. If in doubt, do nothing.`
 
@@ -57,23 +59,50 @@ type Action =
 type Instant = Extract<Action, { type: 'move' | 'tag' | 'describe' }>
 type Waiting = Extract<Action, { type: 'merge' | 'delete' }>
 
-const lineCounts = (text: string): Map<string, number> => {
-  const counts = new Map<string, number>()
+/** Stands for a run of blank lines between two lines of a text. */
+const BREAK = null
+type Token = string | typeof BREAK
+
+/** A text's non-empty lines, with one BREAK for each run of blank lines between them. */
+function tokensOf(text: string): Token[] {
+  const tokens: Token[] = []
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim() !== '') counts.set(line, (counts.get(line) ?? 0) + 1)
+    if (line.trim() !== '') tokens.push(line)
+    else if (tokens.length > 0 && tokens.at(-1) !== BREAK) tokens.push(BREAK)
   }
-  return counts
+  if (tokens.at(-1) === BREAK) tokens.pop()
+  return tokens
+}
+
+/** Whether `part` stands inside `whole`, in its order, with other tokens allowed between. */
+function inOrder(part: Token[], whole: Token[]): boolean {
+  let at = 0
+  for (const t of whole) if (at < part.length && t === part[at]) at++
+  return at === part.length
 }
 
 /**
- * Whether `merged` holds every non-empty line of every source, exact to the character, in any
- * order. A line must stand as many times as it stands in any one source, so a refrain stays whole.
- * A line two sources share need stand only once. Blank lines don't count. This is what holds a
- * merge to Mikael's rule; the prompt only asks. Check it again at apply time: a note can change.
+ * This is what holds a merge to Mikael's rule, that tidying may only reorganise. The prompt only
+ * asks. Lines match exact to the character, so a changed space or accent fails, and a failed
+ * merge is dropped. Both ways must hold:
+ * - Each source stands in `merged` whole and in its order, its stanza breaks too. So a refrain
+ *   stays whole. Two sources may weave together, and a line they share may stand once.
+ * - Each non-empty line of `merged` comes from a source, no more often than its total across
+ *   them. So a merge adds nothing: no heading, no summary, no planted line.
+ * Check it again at apply time: a note can change.
  */
 export function holdsEveryLine(merged: string, sources: string[]): boolean {
-  const have = lineCounts(merged)
-  return sources.every((s) => [...lineCounts(s)].every(([line, n]) => (have.get(line) ?? 0) >= n))
+  const tokens = tokensOf(merged)
+  const each = sources.map(tokensOf)
+  if (!each.every((s) => inOrder(s, tokens))) return false
+  const left = new Map<string, number>()
+  for (const t of each.flat()) if (t !== BREAK) left.set(t, (left.get(t) ?? 0) + 1)
+  return tokens.every((t) => {
+    if (t === BREAK) return true
+    const n = left.get(t) ?? 0
+    left.set(t, n - 1)
+    return n > 0
+  })
 }
 
 const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
@@ -181,7 +210,7 @@ async function handledNow(findings: Finding[]): Promise<Set<string>> {
 /** Whether a day has passed. A clock that went back does not hold a run off. */
 function due(s: Pick<Settings, 'lastTidyAt'>, now: number): boolean {
   const since = now - (s.lastTidyAt ?? 0)
-  return s.lastTidyAt === null || since >= DAY || since < 0
+  return s.lastTidyAt === null || since >= DAY || since < -CLOCK_MARGIN
 }
 
 /**
@@ -271,7 +300,11 @@ async function run(now: number, key: string, model: string, all: Note[], fresh: 
   const seals = new Map(all.filter((n) => n.protected).map((n) => [n.id, sealOf(n)]))
   const controller = new AbortController()
   current = controller
-  const timer = setTimeout(() => controller.abort(), RUN_MS)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, RUN_MS)
   const reply = await completeOnce({
     model,
     system: TIDY_SYSTEM,
@@ -282,26 +315,30 @@ async function run(now: number, key: string, model: string, all: Note[], fresh: 
   })
   clearTimeout(timer)
 
-  // The provider billed this even if the reply is no use. So a finding the run read counts as
-  // handled, or a model that can't deal with it would be paid again every day. A finding that did
-  // not fit in the run waits for the next one. A call that failed unbilled tries again tomorrow.
+  // The provider billed this even if the reply is no use, and a call stopped by the timer can be
+  // billed with no usage to show for it. So in both cases a finding the run read counts as handled,
+  // or a model that can't deal with it, or a slow one, would be paid again every day. A finding
+  // that did not fit in the run waits for the next one. A network failure or a stop by hand tries
+  // again tomorrow.
   const usage = reply.usage
-  if (usage) {
-    await storage.mutateSettings((s) => ({ vaultUsage: addUsage(s.vaultUsage, usage) }))
-    await remember(sent)
-  }
-  if ('error' in reply || controller.signal.aborted || !(await storage.getSettings()).tidying) return
+  if (usage) await storage.mutateSettings((s) => ({ vaultUsage: addUsage(s.vaultUsage, usage) }))
+  if (usage || timedOut) await remember(sent)
+  const { tidying, lastTidyRun } = await storage.getSettings()
+  if ('error' in reply || controller.signal.aborted || !tidying) return
   const actions = actionsIn(reply.text, seen)
   if (!actions) return
 
   const runId = newId()
   const by: Writer = { writer: 'tidy', messageId: null, callId: null }
+  // Before the first change, so a crash or an app update part way through still leaves an Undo.
+  await storage.mutateSettings(() => ({ lastTidyRun: { runId, count: 0 } }))
   const changed = await applyAll(actions, seen, { ...by, runId }, controller.signal)
   if (!(await sealsHold(seals))) {
     await notes.revertRun(runId, by)
+    await storage.mutateSettings(() => ({ lastTidyRun: null }))
     return
   }
-  if (changed.size > 0) await storage.mutateSettings(() => ({ lastTidyRun: { runId, count: changed.size } }))
+  await storage.mutateSettings(() => ({ lastTidyRun: changed.size > 0 ? { runId, count: changed.size } : lastTidyRun }))
   if (controller.signal.aborted) return
   const versions = new Map([...seen].map(([id, n]) => [id, n.version]))
   for (const a of actions) {
@@ -329,7 +366,8 @@ export async function maybeTidy(now: number): Promise<void> {
     // would still read as handled.
     const handled = await handledNow(findings)
     const fresh = findings.filter((f) => !handled.has(print(f)))
-    if (fresh.length === 0 || !due(settings, now)) return
+    // No action can shrink a note, so an oversize note alone is no reason to pay for a run.
+    if (!fresh.some((f) => f.kind !== 'oversize') || !due(settings, now)) return
     await run(now, settings.key, settings.tidyModel, all, fresh, handled)
   } catch (e) {
     console.error('tidy failed', e)

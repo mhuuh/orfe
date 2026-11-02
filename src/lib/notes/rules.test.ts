@@ -92,6 +92,19 @@ describe('cuts', () => {
 })
 
 describe('checkDescription', () => {
+  it('refuses a control character or a line separator from a model, and leaves good text alone', () => {
+    for (const bad of ['a\rb', 'a\nb', 'a\tb', 'a\u0000b', 'a\u0085b', 'a\u2028b', 'a\u2029b']) {
+      expect(checkDescription(bad, 'm/x')).toMatch(/^Error: .*one line/)
+      expect(checkDescription(bad, 'tidy')).toMatch(/^Error: .*one line/)
+    }
+    const good = ['', 'Line with spaces, "quotes" and a: colon', 'Päivä, äiti, ööliä', 'A kaomoji (^_^) and 🐕‍🦺 with a joiner', 'No\u00a0break space', '  ends are trimmed\n']
+    for (const text of good) expect(checkDescription(text, 'm/x')).toBeNull()
+  })
+
+  it('leaves Mikael to his own text', () => {
+    expect(checkDescription('a\tb', 'you')).toBeNull()
+  })
+
   it('caps a model and tidy, not Mikael', () => {
     const long = 'x'.repeat(MAX_DESCRIPTION + 1)
     expect(checkDescription('x'.repeat(MAX_DESCRIPTION), 'm/x')).toBeNull()
