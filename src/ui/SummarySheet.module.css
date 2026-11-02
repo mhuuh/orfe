@@ -71,6 +71,7 @@
   display: block;
   width: 100%;
   min-height: calc(10 * 26px + 2 * var(--s3));
+  field-sizing: content;
   margin: 0;
   padding: var(--s3) var(--s4);
   border: 0;

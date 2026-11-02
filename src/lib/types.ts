@@ -142,6 +142,12 @@ export interface Conversation {
   summaryBlock: string | null
   /** This chat's own summary model. Null: the one in Settings. */
   summaryModel: string | null
+  /**
+   * The window start when compaction first ran here, and 0 if there was none. What lies before it
+   * is older than compaction, and waits for "Summarise earlier messages". What leaves the window
+   * after it is a late chunk, and is filled in by itself. Null: compaction has not run here yet.
+   */
+  summaryFrom: number | null
 }
 
 export interface Note {

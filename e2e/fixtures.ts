@@ -21,7 +21,6 @@ export const TWOCALLS = 'TWOCALLS'
 export interface ChatBody {
   model: string
   session_id: string
-  /** False for a small model's call: a summary or a digest. */
   stream?: boolean
   messages: { role: string; content: unknown; tool_calls?: { id: string; function: { name: string } }[]; tool_call_id?: string }[]
   tools?: unknown[]
@@ -29,8 +28,10 @@ export interface ChatBody {
 }
 
 export interface Api {
-  /** Every /chat/completions request body, in order. */
+  /** Every streamed /chat/completions request body, in order: the replies. */
   chats: ChatBody[]
+  /** The small model's calls, in order: summaries and digests. A trim can start one in any chat. */
+  passes: ChatBody[]
 }
 
 const sse = (chunks: unknown[]): string => chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n'
@@ -90,9 +91,8 @@ const slowFetchScript = ({ marker, partial }: { marker: string; partial: string 
 export const test = base.extend<{ api: Api }>({
   api: [
     async ({ page }, use) => {
-    const api: Api = { chats: [] }
+    const api: Api = { chats: [], passes: [] }
     let n = 0
-    let summaries = 0
     await page.addInitScript(slowFetchScript, { marker: SLOW, partial: PARTIAL })
 
     await page.route('https://openrouter.ai/api/v1/**', async (route: Route) => {
@@ -104,12 +104,12 @@ export const test = base.extend<{ api: Api }>({
       if (path === '/models') return json({ data: withTools })
       if (path === '/chat/completions') {
         const body = JSON.parse(req.postData() ?? '{}') as ChatBody
+        if (body.stream === false) {
+          api.passes.push(body)
+          return json({ choices: [{ message: { content: `Summary of part ${api.passes.length}.` }, finish_reason: 'stop' }], usage: usage.usage })
+        }
         api.chats.push(body)
         n += 1
-        if (body.stream === false) {
-          summaries += 1
-          return json({ choices: [{ message: { content: `Summary of part ${summaries}.` }, finish_reason: 'stop' }], usage: usage.usage })
-        }
         return route.fulfill({
           status: 200,
           headers: { ...cors, 'content-type': 'text/event-stream' },

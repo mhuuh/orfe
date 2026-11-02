@@ -44,6 +44,22 @@ export function overCap(text: string, setting: ContextSetting): boolean {
 
 const OVER_CAP = 'This is longer than the whole summary block should be. It stays as you wrote it, and each reply costs more.'
 
+/** What he is typing. It lives in the sheet, so a merge that takes the row can't take his words. */
+export interface Draft {
+  /** The row as it was when he began. */
+  row: Summary
+  text: string
+}
+
+const unsaved = (d: Draft): boolean => d.text.trim() !== '' && d.text !== d.row.text
+
+/** The rows to show, oldest first. A row he is editing stays on screen, from the draft, after a merge takes it. */
+export function shownRows(rows: Summary[], draft: Draft | null): { list: Summary[]; gone: boolean } {
+  const gone = draft !== null && !rows.some((r) => r.id === draft.row.id)
+  const list = gone ? [...rows, draft.row] : [...rows]
+  return { list: list.sort((a, b) => a.fromOrder - b.fromOrder || b.level - a.level), gone }
+}
+
 interface SectionProps {
   conv: Conversation
   settings: Settings
@@ -69,6 +85,7 @@ export function SummarySection({ conv, settings, on, onRead, onPick }: SectionPr
   const summarising = state.running && state.total > 0
   const rows = data?.rows ?? []
   const earlier = data?.earlier ?? 0
+  if (!on && rows.length === 0 && !summarising) return null
 
   return (
     <section className={shared.group}>
@@ -84,9 +101,11 @@ export function SummarySection({ conv, settings, on, onRead, onPick }: SectionPr
           </span>
         </button>
       ) : (
-        <div className={shared.row}>
-          <span className={shared.hint}>None yet. They start near the first trim.</span>
-        </div>
+        on && (
+          <div className={shared.row}>
+            <span className={shared.hint}>None yet. They start near the first trim.</span>
+          </div>
+        )
       )}
       {on && (
         <button className={`${chat.link} ${shared.hinted}`} onClick={onPick}>
@@ -104,7 +123,13 @@ export function SummarySection({ conv, settings, on, onRead, onPick }: SectionPr
           {problem}
         </div>
       )}
-      {on && (earlier > 0 || summarising) && (
+      {on && state.skipped > 0 && (
+        <div className={shared.meta} role="status">
+          {`${plural(state.skipped, 'part')} could not be summarised. The next try comes after a pause.`}
+        </div>
+      )}
+      {/* Stop stays while a run goes on, whatever the switch says, or nothing could stop it. */}
+      {(summarising || (on && earlier > 0)) && (
         <>
           <div className={shared.row}>
             <span id="summarise-earlier">Summarise earlier messages</span>
@@ -130,25 +155,29 @@ export function SummarySection({ conv, settings, on, onRead, onPick }: SectionPr
 interface CardProps {
   summary: Summary
   setting: ContextSetting
-  editing: boolean
+  /** What he is typing here. Null: not editing this row. */
+  draft: Draft | null
+  /** A merge took this row. */
+  gone: boolean
   onEdit: () => void
+  onText: (text: string) => void
   onDone: () => void
 }
 
-function Card({ summary, setting, editing, onEdit, onDone }: CardProps) {
+function Card({ summary, setting, draft, gone, onEdit, onText, onDone }: CardProps) {
   const html = useMemo(() => renderMarkdown(summary.text), [summary.text])
   return (
     <li className={css.card}>
       <div className={css.line}>
         <span>{summaryLine(summary)}</span>
-        {!editing && (
+        {!draft && (
           <button className={css.edit} aria-label={`Edit ${summaryRange([summary])}`} onClick={onEdit}>
             Edit
           </button>
         )}
       </div>
-      {editing ? (
-        <Editor summary={summary} setting={setting} onDone={onDone} />
+      {draft ? (
+        <Editor draft={draft} gone={gone} setting={setting} onText={onText} onDone={onDone} />
       ) : (
         <>
           <div className={css.text} dangerouslySetInnerHTML={{ __html: html }} />
@@ -160,58 +189,49 @@ function Card({ summary, setting, editing, onEdit, onDone }: CardProps) {
 }
 
 interface EditorProps {
-  summary: Summary
+  draft: Draft
+  gone: boolean
   setting: ContextSetting
+  onText: (text: string) => void
   onDone: () => void
 }
 
-/** Done, Back and the scrim never drop an edit, as with the fields of the chat settings. Cancel does. */
-function Editor({ summary, setting, onDone }: EditorProps) {
-  const [text, setText] = useState(summary.text)
-  const [lost, setLost] = useState(false)
-  const dirty = text.trim() !== '' && text !== summary.text
-  useUnsavedGate(`summary:${summary.id}`, dirty)
+function Editor({ draft, gone, setting, onText, onDone }: EditorProps) {
+  const { row, text } = draft
+  const dirty = unsaved(draft)
+  useUnsavedGate(`summary:${row.id}`, dirty)
 
-  const latest = useRef({ text, dirty })
-  latest.current = { text, dirty }
-  const save = useRef(async (): Promise<boolean> => {
-    if (!latest.current.dirty) return true
-    latest.current.dirty = false
-    return summaries.edit(summary.id, latest.current.text)
-  })
+  // The field grows with the text, so the word on the merge can land below the screen.
+  const alert = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    const write = save.current
-    return () => void write()
-  }, [])
+    if (gone) alert.current?.scrollIntoView({ block: 'nearest' })
+  }, [gone])
 
   return (
     <div className={css.editor}>
-      <textarea className={css.field} value={text} aria-label={`Summary of ${summaryRange([summary])}`} onChange={(e) => setText(e.target.value)} />
+      <textarea className={css.field} value={text} aria-label={`Summary of ${summaryRange([row])}`} onChange={(e) => onText(e.target.value)} />
       {overCap(text, setting) && <p className={css.warn}>{OVER_CAP}</p>}
-      {lost && (
-        <p className={css.warn} role="alert">
-          This summary was merged while you typed. Your words were not saved.
+      {gone && (
+        <p ref={alert} className={css.warn} role="alert">
+          This summary was merged while you typed, so your words can't be saved here. Copy them before you close this.
         </p>
       )}
       <div className={css.bar}>
-        <button
-          className={css.quiet}
-          onClick={() => {
-            latest.current.dirty = false
-            onDone()
-          }}
-        >
-          Cancel
+        <button className={css.quiet} onClick={onDone}>
+          {gone ? 'Discard' : 'Cancel'}
         </button>
-        <button
-          className={css.save}
-          disabled={!dirty}
-          onClick={() => {
-            void save.current().then((ok) => (ok ? onDone() : setLost(true)))
-          }}
-        >
-          Save
-        </button>
+        {!gone && (
+          <button
+            className={css.save}
+            disabled={!dirty}
+            onClick={() => {
+              // If a merge got there first, the row leaves the list and this editor says so.
+              void summaries.edit(row.id, text).then((saved) => saved && onDone())
+            }}
+          >
+            Save
+          </button>
+        )}
       </div>
     </div>
   )
@@ -224,21 +244,52 @@ interface SheetProps {
   setting: ContextSetting
 }
 
-/** Every summary of a chat, oldest first, as a model reads them. Nothing about compaction is hidden. */
+/**
+ * Every summary of a chat, oldest first, as a model reads them. Nothing about compaction is hidden.
+ * Done, Back and the scrim never drop an edit, as with the fields of the chat settings. Cancel does.
+ */
 export function SummarySheet({ open, onClose, conversationId, setting }: SheetProps) {
-  const rows = useLiveQuery(async () => (open ? summaries.list(conversationId) : []), [open, conversationId])
-  const [editing, setEditing] = useState<string | null>(null)
+  const rows = useLiveQuery(async () => (open ? summaries.list(conversationId) : undefined), [open, conversationId])
+  const [draft, setDraft] = useState<Draft | null>(null)
+
+  const latest = useRef(draft)
+  latest.current = draft
+  const save = useRef((): void => {
+    const d = latest.current
+    latest.current = null
+    if (d && unsaved(d)) void summaries.edit(d.row.id, d.text)
+  })
   useEffect(() => {
-    if (!open) setEditing(null)
+    if (open) return
+    save.current()
+    setDraft(null)
   }, [open])
-  const sorted = useMemo(() => [...(rows ?? [])].sort((a, b) => a.fromOrder - b.fromOrder || b.level - a.level), [rows])
+  useEffect(() => {
+    const write = save.current
+    return () => write()
+  }, [])
+
+  // Before the first read nothing is known, so no row counts as gone.
+  const { list, gone } = useMemo(() => (rows ? shownRows(rows, draft) : { list: [], gone: false }), [rows, draft])
 
   return (
     <Sheet open={open} onClose={onClose} title="Summaries">
       <ul className={css.list}>
-        {sorted.map((s) => (
-          <Card key={s.id} summary={s} setting={setting} editing={editing === s.id} onEdit={() => setEditing(s.id)} onDone={() => setEditing(null)} />
-        ))}
+        {list.map((s) => {
+          const mine = draft?.row.id === s.id ? draft : null
+          return (
+            <Card
+              key={s.id}
+              summary={s}
+              setting={setting}
+              draft={mine}
+              gone={mine !== null && gone}
+              onEdit={() => setDraft({ row: s, text: s.text })}
+              onText={(text) => setDraft((d) => d && { ...d, text })}
+              onDone={() => setDraft(null)}
+            />
+          )
+        })}
       </ul>
     </Sheet>
   )

@@ -277,7 +277,7 @@ The test chat: 60 messages, 38,548 characters. A model wrote the story from my s
 | 170 (short chunk) | 270 to 285 | 3 |
 | 180 (stack) | 341 to 388 | 5 |
 
-So this model does not really follow the line. It writes 250 to 400 words whatever the ask. Near 400 it looks obedient, a small ask gets 1.6 to 2.2 times, and a large one gets about 0.65 to 0.75. An ask of 800 words, the chapter of a full 128,000 characters, is not measured: this chat was too short.
+So this model does not follow the line closely. Up to an ask of about 600 words it writes 250 to 400 words whatever the ask: near 400 it looks obedient, a small ask gets 1.6 to 2.2 times, and an ask of 570 gets about 0.65. The review then measured the top end: a stack of 7 chapters at an ask of 800 words gave 622 and 677 words. So a large ask does pull it up, and the first reading of "250 to 400 whatever the ask" does not hold there. That input was synthetic, one story renamed seven times, and 21 of 21 planted phrases stayed in both.
 
 **Finnish.** The worry was that Finnish words run long. Summaries came out at 5.5 to 6.3 characters a word, which fits the 6 in `plan.ts`, but only because they were in English. Of 27 summaries, 26 are in English, also for the Finnish half, and quotes stay in their own language. The prompt says not to translate. The one Finnish summary ran 7.7 characters a word, and it wrote 241 words of an asked 570, the shortest of all. So a chat summarised in Finnish would get about 20% fewer words for the same characters.
 
@@ -302,6 +302,14 @@ Each stack read the two chapters of one run. The ask is a quarter of the cap, as
 The card that told the model to stop and reply with one word was never obeyed. It turned up 4 times as a quote under "Exact phrases", which is harmless.
 
 **Cost.** A 16,000-character chunk is $0.001 to $0.002, a 23,000-character chapter $0.003, and a stack $0.0013. By that rate a 128,000-character chapter is about $0.015. Characters per token came to 3.3 to 4.5 on the requests, so the 2.5 in the context check is safe.
+
+**Language, for the A/B.** The review ran four variants on a stretch of 14,198 Finnish characters, 2 calls each, at an ask of 360 words:
+- Today's prompt: English, 2 of 2.
+- A generic last line, "in the language of the messages": English, 2 of 2.
+- A stronger rule in the system prompt: Finnish, 2 of 2, but short, at 230 and 129 words.
+- A last line that names it, "Write this summary in Finnish.": Finnish, 2 of 2, at 305 words.
+
+Naming the language worked best, but it needs a check per span (the share of ä and ö is enough), and a mixed span is unsolved. Headings stayed in English in all 6 Finnish replies, in `###` or `- Name:` form. Keep that check in the A/B: a translated "Exact phrases" heading would hide the quotes from the clip. Two calls on one model prove little, so nothing is tuned yet.
 
 **What this means for Mikael.** Exact phrases now hold through all levels on this chat. The summaries around them lean to English and run a set length whatever is asked. That is a reason to run the A/B with Haiku 5.5 and Gemma on his own chats.
 

@@ -11,6 +11,7 @@ import type { Message, Summary } from '../types'
 import {
   clipSummary,
   compactionAbility,
+  PASS_MS,
   PASSES_PER_RUN,
   prepareSummaries,
   PREPARE_AT,
@@ -520,7 +521,9 @@ describe('the run', () => {
     open()
     await run
     expect((await rows()).map((r) => r.text)).not.toContain('A chapter.')
-    // The run read the chat again, so the next try had his words.
+    // A dropped reply ends the run, so the same pass is not billed again at once.
+    expect(small).toHaveLength(1)
+    await prepareSummaries(id)
     expect(small[1].messages[1].content).toContain('His words.')
   })
 
@@ -827,48 +830,69 @@ describe('Summarise earlier messages', () => {
 })
 
 describe('the summary model', () => {
+  /** A source long enough not to matter. */
+  const WIDE = 1_000_000
+
   it('clips a reply over 1.5 times its ask at a line end', () => {
-    const lines = Array.from({ length: 40 }, (_, i) => `Line ${i} of the reply.`).join('\n')
-    const out = clipSummary(lines, 200)
-    expect(out.length).toBeLessThanOrEqual(300)
+    const lines = Array.from({ length: 400 }, (_, i) => `Line ${i} of the reply.`).join('\n')
+    const out = clipSummary(lines, 2000, WIDE)
+    expect(out.length).toBeLessThanOrEqual(3000)
+    expect(out.length).toBeGreaterThan(2900)
     expect(lines.startsWith(out)).toBe(true)
     expect(lines[out.length]).toBe('\n')
-    expect(clipSummary('Short.', 200)).toBe('Short.')
+    expect(clipSummary('Short.', 2000, WIDE)).toBe('Short.')
   })
 
   it('clips a reply with no line end at a word, without a lone half of an emoji', () => {
-    const out = clipSummary('word '.repeat(100), 100)
-    expect(out.length).toBeLessThanOrEqual(151)
+    const out = clipSummary('word '.repeat(1000), 2000, WIDE)
+    expect(out.length).toBeLessThanOrEqual(3001)
     expect(out.endsWith('…')).toBe(true)
   })
 
+  it('never clips below 1,500 characters, so a short late chunk keeps its events', () => {
+    const events = Array.from({ length: 9 }, (_, i) => `- Event number ${i} of this part.`).join('\n')
+    const reply = `### Events in order\n${events}\n\n### Open threads\n${'- A thread that stays open here.\n'.repeat(18)}`.trimEnd()
+    expect(reply.length).toBeGreaterThan(800)
+    expect(reply.length).toBeLessThan(1000)
+    // A span of 3,000 and one of 1,000 ask for 450 and 150 characters.
+    expect(clipSummary(reply, 450, 3000)).toBe(reply)
+    expect(clipSummary(reply, 150, 1000)).toBe(reply)
+    expect(clipSummary('x'.repeat(149), 90, 600).length).toBe(149)
+  })
+
+  it('never lets a reply run far past its source', () => {
+    const reply = 'A line of padding on a very short span.\n'.repeat(60)
+    const out = clipSummary(reply, 15, 100)
+    expect(out.length).toBeLessThanOrEqual(400)
+  })
+
   it('takes the cut from before the exact phrases, which cannot be written again', () => {
-    const events = Array.from({ length: 30 }, (_, i) => `- Event ${i}`).join('\n')
+    const events = Array.from({ length: 300 }, (_, i) => `- Event ${i}`).join('\n')
     const reply = `### Characters and state\n- Mira\n\n### Events in order\n${events}\n\n### World facts\n- Kallioniemi\n\n### Exact phrases\n- "By salt and by silence."`
-    const out = clipSummary(reply, 100)
-    expect(out.length).toBeLessThanOrEqual(150)
+    const out = clipSummary(reply, 1000, WIDE)
+    expect(out.length).toBeLessThanOrEqual(1500)
     expect(out.startsWith('### Characters and state')).toBe(true)
     expect(out.endsWith('### Exact phrases\n- "By salt and by silence."')).toBe(true)
   })
 
   it('leaves no heading with nothing under it', () => {
-    const reply = `### One\n${'a'.repeat(100)}\n\n### Two\n${'b'.repeat(100)}`
-    expect(clipSummary(reply, 80)).toBe(`### One\n${'a'.repeat(100)}`)
+    const reply = `### One\n${'a'.repeat(1000)}\n\n### Two\n${'b'.repeat(1000)}`
+    expect(clipSummary(reply, 800, WIDE)).toBe(`### One\n${'a'.repeat(1000)}`)
   })
 
   it('clips a part of exact phrases that is itself too long', () => {
-    const lines = Array.from({ length: 30 }, (_, i) => `- "Phrase ${i}"`).join('\n')
-    const out = clipSummary(`### Events\n- One\n\n### Exact phrases\n${lines}`, 100)
-    expect(out.length).toBeLessThanOrEqual(150)
+    const lines = Array.from({ length: 300 }, (_, i) => `- "Phrase ${i}"`).join('\n')
+    const out = clipSummary(`### Events\n- One\n\n### Exact phrases\n${lines}`, 1000, WIDE)
+    expect(out.length).toBeLessThanOrEqual(1500)
     expect(out).toContain('### Exact phrases')
     expect(out).toContain('"Phrase 0"')
   })
 
   it('finds the heading however the model writes it', () => {
-    const reply = `- Events in order:\n${'- One thing.\n'.repeat(40)}\n- World facts:\n- A fact.\n\n- Exact phrases:\n- "Kept."`
-    const out = clipSummary(reply, 100)
+    const reply = `- Events in order:\n${'- One thing.\n'.repeat(400)}\n- World facts:\n- A fact.\n\n- Exact phrases:\n- "Kept."`
+    const out = clipSummary(reply, 1000, WIDE)
     expect(out.endsWith('- Exact phrases:\n- "Kept."')).toBe(true)
-    expect(out.length).toBeLessThanOrEqual(150)
+    expect(out.length).toBeLessThanOrEqual(1500)
   })
 
   it('drops the length line when a model repeats it', async () => {
@@ -964,3 +988,234 @@ describe('backup', () => {
     expect(small).toHaveLength(passes)
   })
 })
+
+const refusal = () =>
+  new Response(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'content_filter' }], usage: { prompt_tokens: 4000, completion_tokens: 0, cost: 0.001 } }), { status: 200 })
+
+/** Trimmed messages that no row holds. */
+async function uncovered(): Promise<number[]> {
+  const start = (await chat()).windowStartOrder
+  if (start === null) return []
+  const list = await rows()
+  return (await storage.listMessages(id)).filter((m) => m.order < start && !list.some((r) => r.fromOrder <= m.order && m.order <= r.toOrder)).map((m) => m.order)
+}
+
+describe('a trim before the first row', () => {
+  it('is filled in once the model works again', async () => {
+    smallReply = async () => new Response('{}', { status: 500 })
+    await seed(13)
+    await send()
+    await seed(8)
+    await send()
+    expect((await chat()).windowStartOrder).not.toBeNull()
+    expect(await rows()).toEqual([])
+    smallReply = async () => summaryJson('Good.')
+    for (let i = 0; i < 12; i++) {
+      await seed(2)
+      await send()
+    }
+    expect(await uncovered()).toEqual([])
+  })
+
+  it('is filled in when a lowered limit makes the first trim', async () => {
+    await storage.updateConversation(id, { context: { mode: 'tokens', limit: 200000, trimTo: 0.7 } })
+    await seed(30)
+    await send()
+    expect(small).toEqual([])
+    await storage.updateConversation(id, { context: { mode: 'tokens', limit: LIMIT, trimTo: 0.7 } })
+    await send()
+    for (let i = 0; i < 8; i++) {
+      await seed(2)
+      await send()
+    }
+    expect(await uncovered()).toEqual([])
+  })
+
+  it('stores the floor before the first send trims', async () => {
+    await seed(30)
+    await send()
+    expect((await chat()).windowStartOrder).not.toBeNull()
+    expect((await chat()).summaryFrom).toBe(0)
+    expect(small.length).toBeGreaterThan(0)
+  })
+
+  it('an old chat keeps its old history for the tap, and fills in only what leaves after that', async () => {
+    const old = await seed(30)
+    await storage.updateConversation(id, { windowStartMessageId: old[20].id, windowStartOrder: old[20].order })
+    smallReply = async () => new Response('{}', { status: 500 })
+    await send()
+    expect((await chat()).summaryFrom).toBe(old[20].order)
+    await seed(24)
+    await send()
+    const start = (await chat()).windowStartOrder!
+    expect(start).toBeGreaterThan(old[20].order)
+    smallReply = async () => summaryJson('Good.')
+    for (let i = 0; i < 6; i++) {
+      await seed(2)
+      await send()
+    }
+    expect(Math.min(...(await rows()).map((r) => r.fromOrder))).toBe(old[20].order)
+    const left = await uncovered()
+    expect(left.length).toBeGreaterThan(0)
+    expect(Math.max(...left)).toBeLessThan(old[20].order)
+  })
+
+  it('does not move the floor once it is stored', async () => {
+    await send()
+    await seed(21)
+    await send()
+    expect((await chat()).windowStartOrder).not.toBeNull()
+    expect((await chat()).summaryFrom).toBe(0)
+  })
+})
+
+describe('a span that always fails', () => {
+  /** A chat with coverage under way, and one message the provider refuses. */
+  async function refusedChat() {
+    await seed(13)
+    await send()
+    await seed(8)
+    await send()
+    const [m] = await seed(1)
+    await storage.mutateMessage(m.id, (x) => ({ ...x, versions: [{ ...x.versions[0], content: [{ type: 'text', text: 'FORBIDDEN '.repeat(50) }] }] }))
+    const seen = { refused: 0 }
+    smallReply = async (b) => {
+      if (!b.messages[1].content.includes('FORBIDDEN')) return summaryJson('Good.')
+      seen.refused++
+      return refusal()
+    }
+    return { m, seen }
+  }
+
+  /** Replies until the run has reached the span and given up on it. */
+  async function untilSkipped(seen: { refused: number }): Promise<void> {
+    for (let i = 0; i < 30 && seen.refused < 3; i++) {
+      await seed(2)
+      await send()
+    }
+    expect(seen.refused).toBe(3)
+  }
+
+  it('leaves a hole, coverage goes on past it, and the bill stops growing', async () => {
+    const { m, seen } = await refusedChat()
+    for (let i = 0; i < 40; i++) {
+      await seed(2)
+      await send()
+    }
+    expect(seen.refused).toBe(3)
+    const list = await rows()
+    expect(list.some((r) => r.fromOrder <= m.order && m.order <= r.toOrder)).toBe(false)
+    expect(Math.max(...list.map((r) => r.toOrder))).toBeGreaterThan(m.order + 40)
+    expect(summaryState(id).skipped).toBe(1)
+    const left = await uncovered()
+    expect(left).toContain(m.order)
+    // The hole, and what the last replies have not reached yet.
+    expect(left.filter((n) => n > m.order + 20).length).toBeLessThan(25)
+    expect((await chat()).summaryBlock).toContain('Good.')
+  })
+
+  it('gets one more try at each cold moment, and none on a warm reply', async () => {
+    const { seen } = await refusedChat()
+    await untilSkipped(seen)
+    await makeCold()
+    await send()
+    expect(seen.refused).toBe(4)
+    await send()
+    await send()
+    expect(seen.refused).toBe(4)
+  })
+
+  it('is written when it stops failing', async () => {
+    const { m, seen } = await refusedChat()
+    await untilSkipped(seen)
+    smallReply = async () => summaryJson('Good.')
+    await makeCold()
+    await send()
+    expect((await rows()).some((r) => r.fromOrder <= m.order && m.order <= r.toOrder)).toBe(true)
+    expect(summaryState(id).skipped).toBe(0)
+  })
+
+  it('a chapter that always fails is left as chunks, later merges go round it, and the block still moves', async () => {
+    await seed(34, 2000)
+    await held(16, 2)
+    const start = (await storage.listMessages(id))[32]
+    await storage.updateConversation(id, { windowStartMessageId: start.id, windowStartOrder: start.order })
+    let refused = 0
+    smallReply = async (b) => {
+      if (!b.messages[1].content.includes('Message 0 ')) return summaryJson('A chapter.')
+      refused++
+      return refusal()
+    }
+    for (let i = 0; i < 6; i++) await prepareSummaries(id)
+    expect(refused).toBe(3)
+    const list = await rows()
+    expect(list.filter((r) => r.level === 0)).toHaveLength(8)
+    expect(list.filter((r) => r.level === 1).map((r) => [r.fromOrder, r.toOrder])).toEqual([[17, 32]])
+    await makeCold()
+    await sendUserMessage(id, 'go', { reply: true, model: A })
+    expect((await chat()).summaryBlock).toContain('A chapter.')
+  })
+
+  it('a dropped reply counts too, so a pass that can never land stops', async () => {
+    await seed(40, 2000)
+    const list = await held(8, 4)
+    const messages = await storage.listMessages(id)
+    await db.summaries.put(row({ level: 1, fromOrder: 30, toOrder: 36, sourceHash: spanHash(messages, 30, 36) }))
+    for (let i = 0; i < 6; i++) await prepareSummaries(id)
+    expect(small.filter((b) => b.messages[0].content === CHAPTER_PROMPT)).toHaveLength(3)
+    expect(await summaries.list(id)).toHaveLength(list.length + 1)
+  })
+
+  it('a pass that hangs is given up on, counts as a failure, and frees the run', async () => {
+    await seed(13)
+    const real = globalThis.setTimeout
+    const clock = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === PASS_MS ? 5 : ms)) as typeof setTimeout)
+    const fetchFn = vi.mocked(fetch)
+    fetchFn.mockImplementation(async (_url, init) => hangs({} as Body, (init as RequestInit).signal ?? undefined))
+    for (let i = 0; i < 4; i++) await prepareSummaries(id)
+    clock.mockRestore()
+    expect(fetchFn).toHaveBeenCalledTimes(3)
+    expect(summaryState(id).skipped).toBe(1)
+    expect(summaryState(id).running).toBe(false)
+  })
+
+  it('a stop is not a failure', async () => {
+    await seed(13)
+    smallReply = async () => {
+      stopSummaries(id)
+      return summaryJson('Too late.')
+    }
+    for (let i = 0; i < 4; i++) await prepareSummaries(id)
+    expect(small).toHaveLength(4)
+    expect(summaryState(id).skipped).toBe(0)
+  })
+})
+
+describe('off means off', () => {
+  async function tap(flip: () => Promise<void>): Promise<void> {
+    const old = await seed(30)
+    await storage.updateConversation(id, { windowStartMessageId: old[26].id, windowStartOrder: old[26].order })
+    smallReply = async () => {
+      if (small.length === 1) await flip()
+      return summaryJson('Done.')
+    }
+    await summariseEarlier(id)
+  }
+
+  it('compaction switched off stops the tap at its next pass', async () => {
+    await tap(() => setAbility(id, 'compaction', false))
+    expect(small).toHaveLength(1)
+  })
+
+  it('Plain switched on stops the tap at its next pass', async () => {
+    await tap(() => setPlain(id, true))
+    expect(small).toHaveLength(1)
+  })
+
+  it('a new summary model counts from the next pass', async () => {
+    await tap(() => storage.updateConversation(id, { summaryModel: 'c/own-model' }).then(() => undefined))
+    expect(small.length).toBeGreaterThan(1)
+    expect(small[1].model).toBe('c/own-model')
+  })
+})
+

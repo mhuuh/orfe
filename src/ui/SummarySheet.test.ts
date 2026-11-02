@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Summary } from '../lib/types'
-import { overCap, summaryCount, summaryLine, summaryRange } from './SummarySheet'
+import { overCap, shownRows, summaryCount, summaryLine, summaryRange } from './SummarySheet'
 
 const row = (over: Partial<Summary> = {}): Summary => ({
   id: 's',
@@ -27,6 +27,23 @@ describe('summary words', () => {
     expect(summaryLine(row())).toBe('Messages 1 to 40 · chunk')
     expect(summaryLine(row({ level: 1 }))).toBe('Messages 1 to 40 · chapter')
     expect(summaryLine(row({ level: 3, editedByYou: true, stale: true }))).toBe('Messages 1 to 40 · condensed · your edit · messages changed')
+  })
+})
+
+describe('shownRows', () => {
+  const a = row({ id: 'a', fromOrder: 1, toOrder: 10 })
+  const b = row({ id: 'b', fromOrder: 11, toOrder: 20 })
+
+  it('keeps a row he is editing, in its place, after a merge takes it', () => {
+    const merged = row({ id: 'm', level: 1, fromOrder: 1, toOrder: 10 })
+    const { list, gone } = shownRows([b, merged], { row: a, text: 'His words.' })
+    expect(gone).toBe(true)
+    expect(list.map((r) => r.id)).toEqual(['m', 'a', 'b'])
+  })
+
+  it('adds nothing while the row is there, or with no draft', () => {
+    expect(shownRows([b, a], { row: a, text: 'His words.' })).toEqual({ list: [a, b], gone: false })
+    expect(shownRows([b, a], null)).toEqual({ list: [a, b], gone: false })
   })
 })
 

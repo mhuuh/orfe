@@ -96,6 +96,12 @@ describe('chunkSpans', () => {
   })
 })
 
+describe('the block head', () => {
+  it('does not say that every message has left: a row can reach over the window start', () => {
+    expect(renderBlock([sum('a', 0, 1, 2, 'Text.')])).toContain('Most of those messages are no longer in your window.')
+  })
+})
+
 describe('spanHash and staleSummaries', () => {
   const messages = [msg(1, 'one'), msg(2, 'two'), msg(3, 'three'), msg(4, 'four')]
 
@@ -247,6 +253,11 @@ describe('nextRollup', () => {
       sum('c', 2, 701, 800, 'z'.repeat(9000)),
     ]
     expect(nextRollup(all, 32000)).toEqual({ level: 2, ids: ['a', 'b'], fromOriginals: false })
+  })
+
+  it('a stale stacked summary has no redo to wait for, so a full block can still merge it', () => {
+    const big = (i: number): Summary => sum(`s${i}`, 2, i * 10 + 1, (i + 1) * 10, 'x'.repeat(6000), { stale: true })
+    expect(nextRollup([0, 1, 2, 3].map(big), 32000)?.level).toBe(3)
   })
 
   it('a run stops at a stale summary that Mikael did not edit, and goes through one he did', () => {

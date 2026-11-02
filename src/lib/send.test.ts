@@ -570,6 +570,8 @@ describe('generate: prompts, window and cache', () => {
   })
 
   it('trims and stores the new window start when over the limit', async () => {
+    // A trim also starts a summary pass, and this test counts requests.
+    await setAbility(convId, 'compaction', false)
     const f = stubFetch(() => sse(reply('r')))
     await storage.updateConversation(convId, { context: { mode: 'messages', limit: 4, trimTo: 0.7 } })
     await sendUserMessage(convId, 'u1', { reply: true, model: A })
