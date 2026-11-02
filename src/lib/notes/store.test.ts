@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { deleteChat, restoreChat } from '../send'
 import { db, storage } from '../storage'
-import type { Note } from '../types'
+import type { Note, Proposal } from '../types'
 import { MAX_BODY } from './rules'
 import { notes, refOf, YOU, type NoteRef, type Result, type WriteInput, type Writer } from './store'
 
@@ -1071,5 +1071,164 @@ describe('reads and restores for the vault', () => {
   it('refOf lets a shared note move to the given chat', async () => {
     const a = await create(shared('a'))
     expect(okNote(await notes.move(refOf(a, 'c2'), 'chat/a', YOU)).shelf).toBe('c2')
+  })
+})
+
+describe('a move with an expected version', () => {
+  it('goes through at that version, and is refused at any other', async () => {
+    const n = await create(shared('a'))
+    okNote(await notes.edit(shared('a'), { description: 'Changed', expectedVersion: n.version }, YOU))
+    expect(refusal(await notes.move(shared('a'), 'shared/b', YOU, n.version))).toMatch(/version/)
+    expect((await notes.get(n.id))?.path).toBe('a')
+    expect(okNote(await notes.move(shared('a'), 'shared/b', YOU, n.version + 1)).path).toBe('b')
+  })
+})
+
+describe('revertRun', () => {
+  const tidy = (runId: string): Writer => ({ writer: 'tidy', messageId: null, callId: null, runId })
+  const seed = async (path = 'a') => {
+    const n = await create(shared(path))
+    return okNote(await notes.edit(shared(path), { tags: ['old'], expectedVersion: n.version }, YOU))
+  }
+  /** One run on one note: a move, a tag and a description. */
+  const run = async (n: Note, runId = 'r1') => {
+    const moved = okNote(await notes.move(refOf(n), 'shared/new/place', tidy(runId), n.version))
+    const tagged = okNote(await notes.edit(refOf(moved), { tags: ['old', 'added'], expectedVersion: moved.version }, tidy(runId)))
+    return okNote(await notes.edit(refOf(tagged), { description: 'From the run', expectedVersion: tagged.version }, tidy(runId)))
+  }
+
+  it('restores path, tags and description exactly, and the old aliases', async () => {
+    const n = await seed()
+    await run(n)
+    expect(await notes.revertRun('r1')).toEqual({ undone: [n.id], kept: [] })
+    const back = (await notes.get(n.id)) as Note
+    expect(back).toMatchObject({ shelf: n.shelf, path: n.path, tags: n.tags, description: n.description, aliases: [], body: n.body })
+    expect(back.version).toBeGreaterThan(n.version)
+    const rows = (await notes.revisions(n.id)).filter((r) => r.undoes)
+    expect(rows).toHaveLength(3)
+    expect(rows.every((r) => r.writer === 'you' && r.runId === null)).toBe(true)
+  })
+
+  it('an edit of the text after the run stays, and the rest goes back', async () => {
+    const n = await seed()
+    const after = await run(n)
+    okNote(await notes.edit(refOf(after), { newText: 'His own line', expectedVersion: after.version }, YOU))
+    expect(await notes.revertRun('r1')).toEqual({ undone: [n.id], kept: [] })
+    const back = (await notes.get(n.id)) as Note
+    expect(back).toMatchObject({ path: n.path, tags: n.tags, description: n.description })
+    expect(back.body).toBe(`${n.body}\nHis own line`)
+    expect(back.bodyHash).not.toBe(n.bodyHash)
+  })
+
+  it('a description, tags or a place he changed after the run stay his', async () => {
+    const n = await seed()
+    const after = await run(n)
+    const his = okNote(await notes.edit(refOf(after), { description: 'His line', tags: ['his'], expectedVersion: after.version }, YOU))
+    okNote(await notes.move(refOf(his), 'shared/his/place', YOU))
+    expect(await notes.revertRun('r1')).toEqual({ undone: [], kept: [n.id] })
+    expect(await notes.get(n.id)).toMatchObject({ path: 'his/place', tags: ['his'], description: 'His line' })
+  })
+
+  it('takes back one field and keeps another on the same note', async () => {
+    const n = await seed()
+    const after = await run(n)
+    okNote(await notes.edit(refOf(after), { description: 'His line', expectedVersion: after.version }, YOU))
+    expect(await notes.revertRun('r1')).toEqual({ undone: [], kept: [n.id] })
+    expect(await notes.get(n.id)).toMatchObject({ path: n.path, tags: n.tags, description: 'His line' })
+  })
+
+  it('stays when another note holds the old place', async () => {
+    const n = await seed()
+    const after = await run(n)
+    // The old path lives on as an alias, so make it free first.
+    await db.notes.update(n.id, { aliases: [] })
+    await create(shared('a'), 'A new note here')
+    expect(await notes.revertRun('r1')).toEqual({ undone: [], kept: [n.id] })
+    expect(await notes.get(n.id)).toMatchObject({ path: after.path, tags: n.tags, description: n.description })
+  })
+
+  it('works across a gap in the versions', async () => {
+    const n = await seed()
+    const moved = okNote(await notes.edit(refOf(n), { tags: ['added'], expectedVersion: n.version }, tidy('r1')))
+    await db.notes.update(n.id, { version: moved.version + 5 })
+    const gapped = (await notes.get(n.id)) as Note
+    okNote(await notes.edit(refOf(gapped), { description: 'From the run', expectedVersion: gapped.version }, tidy('r1')))
+    expect(await notes.revertRun('r1')).toEqual({ undone: [n.id], kept: [] })
+    expect(await notes.get(n.id)).toMatchObject({ tags: n.tags, description: n.description })
+  })
+
+  it('leaves a later run alone, and a second revert does nothing', async () => {
+    const n = await seed()
+    const after = await run(n)
+    okNote(await notes.edit(refOf(after), { tags: ['old', 'added', 'later'], expectedVersion: after.version }, tidy('r2')))
+    await notes.revertRun('r2')
+    const once = await notes.revertRun('r1')
+    expect(once.undone).toEqual([n.id])
+    const version = (await notes.get(n.id))?.version
+    expect(await notes.revertRun('r1')).toEqual({ undone: [], kept: [] })
+    expect((await notes.get(n.id))?.version).toBe(version)
+  })
+
+  it('an unknown run does nothing', async () => {
+    expect(await notes.revertRun('nope')).toEqual({ undone: [], kept: [] })
+  })
+
+  it('leaves a note in Trash as it is, and says so', async () => {
+    const n = await seed()
+    const after = await run(n)
+    const gone = okNote(await notes.remove(refOf(after), YOU))
+    expect(await notes.revertRun('r1')).toEqual({ undone: [], kept: [n.id] })
+    expect(await notes.get(n.id)).toEqual(gone)
+  })
+
+  it('does not get in the way of a chat that comes back from Trash', async () => {
+    const c = await storage.createConversation()
+    const n = await create({ path: 'chat/a', conversationId: c.id })
+    okNote(await notes.edit(refOf(n), { tags: ['added'], expectedVersion: n.version }, tidy('r1')))
+    const snapshot = await deleteChat(c.id)
+    await notes.revertRun('r1')
+    await restoreChat(snapshot as NonNullable<typeof snapshot>)
+    expect((await notes.get(n.id))?.deletedAt).toBeNull()
+  })
+})
+
+describe('propose', () => {
+  const row = (noteIds: string[], over: Partial<Proposal> = {}): Proposal => ({ id: crypto.randomUUID(), kind: 'delete', noteIds, reason: 'r', createdAt: 1, ...over })
+  const seen = (...list: Note[]) => new Map(list.map((n) => [n.id, n.version]))
+
+  it('adds a proposal for notes as they were read', async () => {
+    const a = await create(shared('a'))
+    expect(await notes.propose(row([a.id]), seen(a))).toBe(true)
+    expect(await db.proposals.count()).toBe(1)
+  })
+
+  it('refuses a note that moved on, went to Trash or became protected', async () => {
+    const a = await create(shared('a'))
+    const b = await create(shared('b'))
+    const c = await create(shared('c'))
+    const before = seen(a, b, c)
+    okNote(await notes.edit(shared('a'), { newText: 'more', expectedVersion: a.version }, YOU))
+    okNote(await notes.remove(shared('b'), YOU))
+    okNote(await notes.setProtected(c.id, true, YOU))
+    for (const n of [a, b]) expect(await notes.propose(row([n.id]), before)).toBe(false)
+    expect(await notes.propose(row([c.id]), seen((await notes.get(c.id)) as Note))).toBe(false)
+    expect(await db.proposals.count()).toBe(0)
+  })
+
+  it('refuses a path that another note holds, and allows one of its own notes', async () => {
+    const a = await create(shared('a'))
+    const b = await create(shared('b'))
+    await create(shared('c'))
+    const merge = (path: string) => row([a.id, b.id], { kind: 'merge', mergedBody: 'x', path })
+    expect(await notes.propose(merge('shared/c'), seen(a, b))).toBe(false)
+    expect(await notes.propose(merge('shared/a'), seen(a, b))).toBe(true)
+  })
+
+  it('adds the same kind for the same notes only once', async () => {
+    const a = await create(shared('a'))
+    const b = await create(shared('b'))
+    expect(await notes.propose(row([a.id, b.id]), seen(a, b))).toBe(true)
+    expect(await notes.propose(row([b.id, a.id]), seen(a, b))).toBe(false)
+    expect(await notes.propose(row([a.id, b.id], { kind: 'merge', mergedBody: 'x', path: 'shared/a' }), seen(a, b))).toBe(true)
   })
 })

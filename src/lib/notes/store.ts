@@ -1,6 +1,6 @@
 import { hashText } from '../hash'
 import { db, newId } from '../storage'
-import type { Note, NoteRevision } from '../types'
+import type { Note, NoteRevision, Proposal } from '../types'
 import { PROTECTED, badPathText, checkDescription, checkWrite, echo, nearMatch, sameWords, shelfOf, shownPath } from './rules'
 
 /** The note store. With `storage.ts`, this file is the Dexie seam for notes (Ruling P3). */
@@ -59,6 +59,12 @@ export interface RedoReport {
   kept: string[]
 }
 
+/** Note ids. `kept`: some of the run stayed, because the note changed later or its old place is taken. */
+export interface RevertReport {
+  undone: string[]
+  kept: string[]
+}
+
 export interface NoteStore {
   /** Follows aliases, skips deleted. */
   read(ref: NoteRef): Promise<Note | undefined>
@@ -73,12 +79,24 @@ export interface NoteStore {
   write(ref: NoteRef, input: WriteInput, by: Writer): Promise<Result>
   edit(ref: NoteRef, change: EditChange, by: Writer): Promise<Result>
   remove(ref: NoteRef, by: Writer): Promise<Result>
-  move(ref: NoteRef, newPath: string, by: Writer): Promise<Result>
+  /** `expectedVersion`: refused if the note is at another version. A tool move has none: it changes no words. */
+  move(ref: NoteRef, newPath: string, by: Writer, expectedVersion?: number): Promise<Result>
   /** Off is refused unless `by.writer` is 'you'. */
   setProtected(id: string, on: boolean, by: Writer): Promise<Result>
   /** Oldest first. */
   revisions(noteId: string): Promise<NoteRevision[]>
   revert(revisionId: string, by: Writer): Promise<'done' | 'changed-later'>
+  /**
+   * Takes back a tidy run. A later edit stays: each path, tag list or description goes back only
+   * if it still holds what the run put there, and the text is never touched. A note in Trash stays
+   * as it is. The writer is Mikael's unless `by` says otherwise. A second call does nothing.
+   */
+  revertRun(runId: string, by?: Writer): Promise<RevertReport>
+  /**
+   * Adds a proposal if each note is live, not protected and still at the version in `seen`, and the
+   * merge's path is free or held by one of its notes. The same kind for the same notes is added once.
+   */
+  propose(p: Proposal, seen: Map<string, number>): Promise<boolean>
   /** Brings a note out of Trash to its own place, as a later write. Refused while another note holds that place. */
   restore(id: string, by: Writer): Promise<Result>
   /** Puts back the words of an old revision as a new write. The path and the protection stay as they are. */
@@ -261,6 +279,46 @@ async function undo(rev: NoteRevision, by: Writer): Promise<boolean> {
 async function redo(rev: NoteRevision): Promise<boolean> {
   const last = lastChange(await history(rev.noteId))
   return last?.undoes === rev.id && (await undo(last, { ...YOU, messageId: rev.messageId, callId: rev.callId }))
+}
+
+const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+
+const without = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x))
+
+/**
+ * Takes one tidy revision back from a note, field by field. A field goes back only if it still
+ * holds what this revision put there. Call inside `rw`.
+ * `kept`: a field stayed. `changed`: a field went back, in a new revision.
+ */
+async function takeBack(rev: NoteRevision, by: Writer): Promise<{ changed: boolean; kept: boolean }> {
+  const { before, after } = rev
+  const cur = await db.notes.get(rev.noteId)
+  const done = (await history(rev.noteId)).some((r) => r.undoes === rev.id)
+  if (!before || !after || !cur || done) return { changed: false, kept: false }
+  // A write on a note in Trash would become the row that restoreShelf reads as its delete.
+  if (cur.deletedAt !== null) return { changed: false, kept: true }
+
+  const patch: Partial<Note> = {}
+  let kept = false
+  if (before.description !== after.description) {
+    if (cur.description === after.description) patch.description = before.description
+    else kept = true
+  }
+  if (!sameList(before.tags, after.tags)) {
+    if (sameList(cur.tags, after.tags)) patch.tags = before.tags
+    else kept = true
+  }
+  const moved = place(before) !== place(after)
+  const back = moved && place(cur) === place(after) && !(await taken(cur.id, before.shelf, before.path, before.shelf))
+  if (back) {
+    const aliases = [...without(cur.aliases, without(after.aliases, before.aliases)), ...without(before.aliases, after.aliases)]
+    Object.assign(patch, { shelf: before.shelf, path: before.path, aliases })
+  } else if (moved) kept = true
+
+  if (Object.keys(patch).length === 0) return { changed: false, kept }
+  const next = bump(cur, patch)
+  await commit(cur, back ? await atPlace({ ...next, aliases: await freeAliases(next) }) : next, by, rev.id)
+  return { changed: true, kept }
 }
 
 /** A write that goes near the shared shelf stays when a reply is rerolled. */
@@ -451,12 +509,15 @@ export const notes: NoteStore = {
     })
   },
 
-  async move(ref, newPath, by) {
+  async move(ref, newPath, by, expectedVersion) {
     const to = shelfOf(newPath, ref.conversationId)
     if (!to) return badPath(newPath)
     return rw(async () => {
       const prev = await find(ref)
       if (!prev) return missing(ref.path)
+      if (expectedVersion !== undefined && prev.version !== expectedVersion) {
+        return refuse(`Error: The note is now at version ${prev.version}, not ${expectedVersion}. Look at it again, then move it.`)
+      }
       const holder = await locate(to.shelf, to.path, ref.conversationId)
       if (holder && holder.id !== prev.id) return refuse(`Error: That path belongs to ${shownPath(holder)}. Pick another path.`)
       if (prev.shelf === 'shared' && to.shelf !== 'shared' && by.writer !== 'you') {
@@ -486,6 +547,38 @@ export const notes: NoteStore = {
       const rev = await db.noteRevisions.get(revisionId)
       if (!rev || !isLatest(await history(rev.noteId), rev)) return 'changed-later'
       return (await undo(rev, by)) ? 'done' : 'changed-later'
+    })
+  },
+
+  async revertRun(runId, by = YOU) {
+    return rw(async () => {
+      const rows = await db.noteRevisions.where('runId').equals(runId).toArray()
+      // Newest first: a run that changed one field twice goes back through both.
+      rows.sort((a, b) => b.version - a.version)
+      const changed = new Set<string>()
+      const kept = new Set<string>()
+      for (const rev of rows) {
+        const did = await takeBack(rev, by)
+        if (did.changed) changed.add(rev.noteId)
+        if (did.kept) kept.add(rev.noteId)
+      }
+      return { undone: [...changed].filter((id) => !kept.has(id)), kept: [...kept] }
+    })
+  },
+
+  async propose(p, seen) {
+    return db.transaction('rw', db.notes, db.proposals, async () => {
+      const rows = await db.notes.bulkGet(p.noteIds)
+      if (rows.some((n) => !n || n.deletedAt !== null || n.protected || n.version !== seen.get(n.id))) return false
+      if (p.path !== undefined) {
+        const holder = await find({ path: p.path, conversationId: (rows[0] as Note).shelf })
+        if (holder && !p.noteIds.includes(holder.id)) return false
+      }
+      const wanted = [...p.noteIds].sort()
+      const same = await db.proposals.filter((o) => o.kind === p.kind && sameList([...o.noteIds].sort(), wanted)).count()
+      if (same > 0) return false
+      await db.proposals.add(p)
+      return true
     })
   },
 

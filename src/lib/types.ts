@@ -191,6 +191,20 @@ export interface NoteRevision {
   at: number
 }
 
+/**
+ * A change that waits for Mikael's tap. `path`: on a merge, where the merged note goes, in the form
+ * a tool writes it. The shelf is the one its notes are on.
+ */
+export interface Proposal {
+  id: string
+  kind: 'merge' | 'delete'
+  noteIds: string[]
+  mergedBody?: string
+  path?: string
+  reason: string
+  createdAt: number
+}
+
 export interface Summary {
   id: string
   conversationId: string
@@ -216,6 +230,10 @@ export interface Settings {
   /** When the user last saved a backup file. Null: never. Stays on this phone; a backup file never sets it. */
   lastBackupAt: number | null
   tidying: boolean
+  /** When a tidy run last started. Null: never. */
+  lastTidyAt: number | null
+  /** The last run that changed a note, for the "Tidied 3 notes" line. Null: none yet. */
+  lastTidyRun: { runId: string; count: number } | null
   summaryModel: string
   tidyModel: string
   /** Cost of work the user did not ask for in a message: summaries and tidy runs. */

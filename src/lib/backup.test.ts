@@ -114,6 +114,21 @@ describe('backup', () => {
     expect(c?.tokenRatio).toBe(1)
   })
 
+  it('keeps proposals in the file, and a file from before them leaves them alone', async () => {
+    const row = { id: 'p1', kind: 'delete' as const, noteIds: ['n1'], reason: 'r', createdAt: 1 }
+    await db.proposals.put(row)
+    const file = await exportBackup()
+    expect(JSON.parse(await file.text()).tables.proposals).toEqual([row])
+
+    await db.proposals.clear()
+    await importBackup(file, 'merge')
+    expect(await db.proposals.toArray()).toEqual([row])
+
+    const old = new Blob([JSON.stringify({ format: 'orfe-backup', version: 1, exportedAt: 1, tables: { prompts: [] } })])
+    await importBackup(old, 'replace')
+    expect(await db.proposals.toArray()).toEqual([row])
+  })
+
   it('leaves the term index out of the file, and ignores it in one', async () => {
     const chat = await seed()
     await db.searchDocs.put({ n: 1, messageId: 'm1', conversationId: chat.id, terms: ['kissa'], textHash: 'x' })

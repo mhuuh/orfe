@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Conversation, Message, Note, NoteRevision, Prompt, SearchDoc, Summary } from './types'
+import type { Conversation, Message, Note, NoteRevision, Prompt, Proposal, SearchDoc, Summary } from './types'
 
 export interface KvRow {
   k: string
@@ -22,6 +22,7 @@ class OrfeDb extends Dexie {
   noteRevisions!: EntityTable<NoteRevision, 'id'>
   summaries!: EntityTable<Summary, 'id'>
   searchDocs!: EntityTable<SearchDoc, 'n'>
+  proposals!: EntityTable<Proposal, 'id'>
 
   constructor() {
     super('orfe')
@@ -40,6 +41,8 @@ class OrfeDb extends Dexie {
     })
     // Empty on an old database. The backfill fills it when idle.
     this.version(4).stores({ searchDocs: SEARCH_DOCS_SCHEMA })
+    // Old rows have no run, so the runId index skips them.
+    this.version(5).stores({ proposals: 'id, createdAt', noteRevisions: 'id, noteId, callId, [noteId+version], runId' })
     // Another tab opened a newer schema. Dexie's own handler runs first: it closes this connection
     // (so the upgrade is not blocked) and keeps auto-open on, so the next query would reopen the db.
     // Our close() turns auto-open off: this tab runs code for the old schema, so it stops reading and

@@ -37,6 +37,8 @@ export const DEFAULT_SETTINGS: Settings = {
   anthropicCacheHour: false,
   lastBackupAt: null,
   tidying: true,
+  lastTidyAt: null,
+  lastTidyRun: null,
   // Checked against the live catalog on 2026-11-01: 1M context, and reasoning is not mandatory.
   summaryModel: 'google/gemini-3.1-flash-lite',
   tidyModel: 'anthropic/claude-sonnet-5.5',
@@ -93,6 +95,8 @@ export interface Storage {
   deletePrompt(id: string): Promise<'deleted' | 'has-variants'>
   getSettings(): Promise<Settings>
   setSettings(patch: Partial<Settings>): Promise<void>
+  /** Re-reads the settings inside a write transaction and applies the patch `fn` returns. Null: no change. */
+  mutateSettings(fn: (s: Settings) => Partial<Settings> | null): Promise<void>
   getCache<T>(key: string): Promise<{ value: T; at: number } | undefined>
   setCache<T>(key: string, value: T): Promise<void>
 }
@@ -105,6 +109,14 @@ async function getSettings(): Promise<Settings> {
   const context: ContextSetting = { ...DEFAULT_SETTINGS.context, ...stored.context }
   const vaultUsage: Usage = { ...zeroUsage(), ...stored.vaultUsage }
   return { ...DEFAULT_SETTINGS, ...stored, context, vaultUsage }
+}
+
+async function mutateSettings(fn: (s: Settings) => Partial<Settings> | null): Promise<void> {
+  await db.transaction('rw', db.settings, async () => {
+    const s = await getSettings()
+    const patch = fn(s)
+    if (patch) await db.settings.put({ k: SETTINGS_KEY, value: { ...s, ...patch }, at: Date.now() })
+  })
 }
 
 export const storage: Storage = {
@@ -275,10 +287,8 @@ export const storage: Storage = {
     })
   },
   getSettings,
-  async setSettings(patch) {
-    const next = { ...(await getSettings()), ...patch }
-    await db.settings.put({ k: SETTINGS_KEY, value: next, at: Date.now() })
-  },
+  setSettings: (patch) => mutateSettings(() => patch),
+  mutateSettings,
   async getCache<T>(key: string) {
     const row = await db.cache.get(key)
     return row ? { value: row.value as T, at: row.at } : undefined

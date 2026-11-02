@@ -85,6 +85,20 @@ describe('storage', () => {
     expect(await storage.listMessages(other.id)).toHaveLength(1)
   })
 
+  it('mutateSettings re-reads, and writes nothing on a null patch', async () => {
+    await storage.setSettings({ key: 'k' })
+    const adds = Array.from({ length: 5 }, () =>
+      storage.mutateSettings((s) => ({ vaultUsage: { ...s.vaultUsage, cost: s.vaultUsage.cost + 1 } })),
+    )
+    await Promise.all([...adds, storage.setSettings({ streaming: false })])
+    const s = await storage.getSettings()
+    expect(s.vaultUsage.cost).toBe(5)
+    expect(s.streaming).toBe(false)
+    const row = await db.settings.get('settings')
+    await storage.mutateSettings(() => null)
+    expect(await db.settings.get('settings')).toEqual(row)
+  })
+
   it('settings have defaults: tidying true, summary and tidy models, zero vault usage', async () => {
     expect(await storage.getSettings()).toEqual({
       key: null,
@@ -94,6 +108,8 @@ describe('storage', () => {
       anthropicCacheHour: false,
       lastBackupAt: null,
       tidying: true,
+      lastTidyAt: null,
+      lastTidyRun: null,
       summaryModel: 'google/gemini-3.1-flash-lite',
       tidyModel: 'anthropic/claude-sonnet-5.5',
       vaultUsage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, cost: 0 },
@@ -255,6 +271,40 @@ describe('schema v3 and vault defaults', () => {
     expect(await db.notes.where('[shelf+path]').equals(['shared', 'a/b']).count()).toBe(1)
     expect(await db.noteRevisions.where('[noteId+version]').equals(['n', 1]).count()).toBe(1)
     expect(await db.summaries.where('[conversationId+level]').equals(['c', 0]).count()).toBe(1)
+  })
+})
+
+describe('schema v5 and proposals', () => {
+  it('a v4 database upgrades without losing rows, and a run can be found by its id', async () => {
+    db.close()
+    await Dexie.delete('orfe')
+    const old = new Dexie('orfe')
+    old.version(4).stores({
+      conversations: 'id, updatedAt',
+      messages: 'id, conversationId, [conversationId+order]',
+      settings: 'k',
+      cache: 'k',
+      prompts: 'id, parentId',
+      notes: 'id, shelf, [shelf+path], deletedAt',
+      noteRevisions: 'id, noteId, callId, [noteId+version]',
+      summaries: 'id, conversationId, [conversationId+level]',
+      searchDocs: 'n, &messageId, conversationId, *terms',
+    })
+    await old.open()
+    await old.table('noteRevisions').bulkAdd([
+      { id: 'a', noteId: 'n', version: 1, runId: 'r1' },
+      { id: 'b', noteId: 'n', version: 2, runId: null },
+    ])
+    await old.table('notes').add({ id: 'n', shelf: 'shared', path: 'a' })
+    old.close()
+
+    await db.open()
+    expect(await db.notes.count()).toBe(1)
+    expect(await db.noteRevisions.count()).toBe(2)
+    expect((await db.noteRevisions.where('runId').equals('r1').toArray()).map((r) => r.id)).toEqual(['a'])
+    expect(await db.proposals.count()).toBe(0)
+    await db.proposals.add({ id: 'p', kind: 'delete', noteIds: ['n'], reason: 'r', createdAt: 1 })
+    expect(await db.proposals.orderBy('createdAt').count()).toBe(1)
   })
 })
 
