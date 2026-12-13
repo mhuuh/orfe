@@ -2,6 +2,7 @@ import { safeCut } from './notes/rules'
 import { sseData } from './sse'
 import type { ToolDef } from './abilities/registry'
 import type { Usage } from './types'
+import { isNanoModel, NANO_API, nanoHeaders, wireModelId } from './providers'
 
 export const API = 'https://openrouter.ai/api/v1'
 /** Longest error text the app shows. */
@@ -72,6 +73,7 @@ export function headers(key?: string | null, json = false): Record<string, strin
 // Loose shapes for the parts of the API response we read. Everything is optional
 // because providers vary; we never trust the wire format.
 interface WireUsage {
+  currency?: string
   prompt_tokens?: number
   completion_tokens?: number
   cost?: number
@@ -106,7 +108,7 @@ function mapUsage(u: WireUsage): Usage {
     cachedTokens: u.prompt_tokens_details?.cached_tokens ?? 0,
     cacheWriteTokens: u.prompt_tokens_details?.cache_write_tokens ?? 0,
     reasoningTokens: u.completion_tokens_details?.reasoning_tokens ?? 0,
-    cost: u.cost ?? 0,
+    cost: u.currency && u.currency !== 'USD' ? 0 : u.cost ?? 0,
   }
 }
 
@@ -242,14 +244,15 @@ function callsEvent(m: Map<number, { id: string; name: string; arguments: string
  * can tell a user cancel from a failure.
  */
 export async function* streamChat(req: ChatRequest, key: string, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+  const nano = isNanoModel(req.model)
   const body: Record<string, unknown> = {
-    model: req.model,
+    model: wireModelId(req.model),
     messages: req.messages,
     stream: req.stream,
-    session_id: req.sessionId,
+    ...(nano ? { provider: { zdr: true }, usage: { include: true }, store: false } : { session_id: req.sessionId }),
   }
   if (req.reasoning !== undefined) body.reasoning = req.reasoning
-  if (req.provider !== undefined) body.provider = req.provider
+  if (req.provider !== undefined && !nano) body.provider = req.provider
   if (req.cacheControl !== undefined) body.cache_control = req.cacheControl
   if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens
   if (req.tools && req.tools.length > 0) {
@@ -259,9 +262,10 @@ export async function* streamChat(req: ChatRequest, key: string, signal: AbortSi
 
   let res: Response
   try {
-    res = await fetch(`${API}/chat/completions`, {
+    res = await fetch(`${nano ? NANO_API : API}/chat/completions`, {
       method: 'POST',
-      headers: headers(key, true),
+      headers: nano ? nanoHeaders(key, true) : headers(key, true),
+      ...(nano ? { referrerPolicy: 'no-referrer' as const, credentials: 'omit' as const, redirect: 'error' as const } : {}),
       body: JSON.stringify(body),
       signal,
     })

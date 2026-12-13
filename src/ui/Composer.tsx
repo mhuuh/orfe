@@ -5,6 +5,7 @@ import type { ModelInfo } from '../lib/catalog'
 import { noteDraft } from '../lib/appUpdate'
 import { generate, isGenerating, sendUserMessage, stop } from '../lib/send'
 import { storage } from '../lib/storage'
+import { isNanoModel } from '../lib/providers'
 import type { Conversation, Prompt, Role } from '../lib/types'
 import { shortModel } from './Divider'
 import { ModelSheet } from './ModelSheet'
@@ -289,6 +290,10 @@ export function Composer({ conversationId: id }: { conversationId: string }) {
     setSheet(false)
     if (m.id !== modelId) setNotice(null)
     const patch: Partial<Conversation> = { nextModel: m.id }
+    if (isNanoModel(m.id) && !isNanoModel(modelId)) {
+      patch.plain = true
+      toast.show('NanoGPT · Plain mode: no vault or automatic summaries.')
+    }
     // An effort the new model does not offer would not be sent; drop it so the chip tells the truth.
     if (conv?.nextEffort && !m.efforts?.includes(conv.nextEffort)) patch.nextEffort = null
     void storage.updateConversation(id, patch)

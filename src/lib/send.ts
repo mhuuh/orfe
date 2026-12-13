@@ -9,6 +9,7 @@ import { buildIndex } from './notes/index'
 import { notes, writeResult, type UndoReport } from './notes/store'
 import { mergeReasoning, streamChat, type ChatRequest, type OutMessage, type StreamEvent } from './openrouter'
 import { finishedThrough, wholeInWindow } from './retention'
+import { isNanoModel, keyForModel, wireModelId } from './providers'
 import { searchIndex, SLICE_BUDGET_MS } from './search/termIndex'
 import { addUsage, db, newId, storage } from './storage'
 import { systemFor, systemText } from './system'
@@ -68,12 +69,12 @@ export type GenerateTarget =
   | { kind: 'reroll'; messageId: string }
   | { kind: 'continue'; messageId: string }
 
-export function errorText(code: number | undefined, message: string): string {
-  if (code === 401) return 'Your OpenRouter key was rejected. Check it in Settings.'
-  if (code === 402) return 'Out of credits on OpenRouter.'
+export function errorText(code: number | undefined, message: string, service = 'OpenRouter'): string {
+  if (code === 401) return `Your ${service} key was rejected. Check it in Settings.`
+  if (code === 402) return `Out of credits on ${service}.`
   if (code === 429) return 'Rate limited. Try again in a moment.'
   // Chrome "Failed to fetch" / "network error", Safari "Load failed", Firefox "NetworkError when…".
-  if (code === undefined && /failed to fetch|network ?error|load failed/i.test(message)) return NO_CONNECTION
+  if (code === undefined && /failed to fetch|network ?error|load failed/i.test(message)) return service === 'OpenRouter' ? NO_CONNECTION : `Couldn't reach ${service}.`
   return message
 }
 
@@ -737,7 +738,7 @@ async function startReply(
   const outgoing = outgoingFor(messages, system, plan.startId, model, tools !== null, conversation.plain, stripThrough)
   // Ratio 1: tokenRatio is the correction to this raw estimate, not a correction of a correction.
   const estimate = estimateTokens(windowOf(messages, plan.startId), system, 1, overheadChars, stepChars)
-  const cacheControl: ChatRequest['cacheControl'] = model.id.startsWith('anthropic/')
+  const cacheControl: ChatRequest['cacheControl'] = wireModelId(model.id).startsWith('anthropic/')
     ? { type: 'ephemeral', ...(settings.anthropicCacheHour ? { ttl: '1h' as const } : {}) }
     : undefined
 
@@ -785,7 +786,7 @@ async function startReply(
     await run({
       conversation,
       stream: settings.streaming,
-      key: settings.key,
+      key: keyForModel(settings, model.id),
       messageId,
       version,
       history,
@@ -917,7 +918,7 @@ interface RoundEnd {
 async function run(a: RunArgs): Promise<void> {
   const { conversation, key, messageId, version, controller } = a
   if (key === null) {
-    await patchVersion(messageId, version.id, { status: 'error', error: errorText(401, 'No OpenRouter key set.') })
+    await patchVersion(messageId, version.id, { status: 'error', error: errorText(401, 'No key set.', isNanoModel(a.model.id) ? 'NanoGPT' : 'OpenRouter') })
     return
   }
 
@@ -1077,7 +1078,7 @@ async function run(a: RunArgs): Promise<void> {
         case 'error':
           // A dropped connection after some output is an interruption: keep it and offer Continue.
           // Not an error then: the version ends 'interrupted' below, as no finish arrived.
-          if (!(e.kind === 'network' && hasOutput(content))) end.errored = e.kind === 'network' ? NO_CONNECTION : errorText(e.code, e.message)
+          if (!(e.kind === 'network' && hasOutput(content))) end.errored = errorText(e.kind === 'network' ? undefined : e.code, e.kind === 'network' ? 'Network error' : e.message, isNanoModel(a.model.id) ? 'NanoGPT' : 'OpenRouter')
           return false
       }
       return true

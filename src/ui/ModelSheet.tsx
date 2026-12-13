@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chatModels, groupByMonth, search, sortAZ, type ModelInfo } from '../lib/catalog'
 import { Sheet } from './Sheet'
 import { useCatalog } from './useCatalog'
+import { isNanoModel } from '../lib/providers'
 import css from './ModelSheet.module.css'
 
 interface Props {
@@ -38,11 +39,12 @@ type Mode = 'newest' | 'az'
 function ModelList({ onPick, current }: { onPick: (m: ModelInfo) => void; current: string }) {
   const { models, error, reload } = useCatalog()
   const [q, setQ] = useState('')
+  const [service, setService] = useState<'all' | 'openrouter' | 'nanogpt'>(isNanoModel(current) ? 'nanogpt' : 'all')
   const [mode, setMode] = useState<Mode>('newest')
   const list = useRef<HTMLDivElement>(null)
   const scrolled = useRef(false)
 
-  const found = useMemo(() => search(chatModels(models), q), [models, q])
+  const found = useMemo(() => search(chatModels(models).filter((m) => service === 'all' || isNanoModel(m.id) === (service === 'nanogpt')), q), [models, q, service])
   const groups = useMemo(
     () => (mode === 'newest' ? groupByMonth(found) : [{ label: '', models: sortAZ(found) }]),
     [found, mode],
@@ -102,6 +104,9 @@ function ModelList({ onPick, current }: { onPick: (m: ModelInfo) => void; curren
   return (
     <div className={css.root}>
       <div className={css.top}>
+        {models.some((m) => isNanoModel(m.id)) && <select className={css.search} aria-label="Model service" value={service} onChange={(e) => setService(e.target.value as typeof service)}>
+          <option value="all">All services</option><option value="openrouter">OpenRouter</option><option value="nanogpt">NanoGPT</option>
+        </select>}
         <input
           className={css.search}
           type="search"

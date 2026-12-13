@@ -1,8 +1,12 @@
 import type { Version } from '../lib/types'
+import { isNanoModel, wireModelId } from '../lib/providers'
 import css from './Divider.module.css'
 
 /** "anthropic/claude-sonnet-5.5" -> "claude-sonnet-5.5". */
-export const shortModel = (id: string | undefined): string => (id ?? '').slice((id ?? '').indexOf('/') + 1)
+export const shortModel = (id: string | undefined): string => {
+  const wire = wireModelId(id ?? '')
+  return `${wire.slice(wire.indexOf('/') + 1)}${isNanoModel(id ?? '') ? ' · NanoGPT' : ''}`
+}
 
 /**
  * The label for the hairline before an assistant reply, or null when the

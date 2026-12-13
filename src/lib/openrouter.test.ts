@@ -31,6 +31,27 @@ async function run(r: ChatRequest = req): Promise<StreamEvent[]> {
 
 afterEach(() => vi.unstubAllGlobals())
 
+describe('NanoGPT transport', () => {
+  it('requires private routing and redaction, omits stable chat IDs, and never falls back to OpenRouter', async () => {
+    const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', fetch)
+    const out = await run({ ...req, model: 'nanogpt:vendor/model', stream: false, provider: { zdr: false } })
+    expect(out).toContainEqual({ type: 'content', text: 'hello' })
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://api.nano-gpt.com/api/v1/chat/completions')
+    const body = JSON.parse(init.body as string)
+    expect(body.model).toBe('vendor/model')
+    expect(body.provider).toEqual({ zdr: true })
+    expect(body.store).toBe(false)
+    expect(body).not.toHaveProperty('session_id')
+    expect(init.headers).toMatchObject({ redaction: 'tinfoil', Authorization: 'Bearer sk-test' })
+    expect(init.headers).not.toHaveProperty('HTTP-Referer')
+    expect(init.redirect).toBe('error')
+    expect(init.credentials).toBe('omit')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('streamChat', () => {
   it('maps content, reasoning, usage and finish events in order', async () => {
     vi.stubGlobal(

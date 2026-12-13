@@ -9,7 +9,7 @@ const DAY = 86_400_000
 /** Tables that rebuild by themselves. */
 const SKIP = new Set(['cache', 'searchDocs'])
 /** Settings fields that belong to this phone. A file never sets or reads them. */
-const LOCAL_ONLY = ['key', 'lastBackupAt', 'lastTidyAt', 'lastTidyRun', 'lastTidyResult'] as const
+const LOCAL_ONLY = ['key', 'nanoKey', 'lastBackupAt', 'lastTidyAt', 'lastTidyRun', 'lastTidyResult'] as const
 
 interface BackupFile {
   format: typeof FORMAT

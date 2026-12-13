@@ -1,5 +1,6 @@
 import { fetchModels, type RawModel } from './openrouter'
 import { storage } from './storage'
+import { fetchNanoModels } from './nanogpt'
 
 export interface ModelInfo {
   id: string
@@ -115,7 +116,7 @@ export function search(models: ModelInfo[], q: string): ModelInfo[] {
   })
 }
 
-export async function loadCatalog(
+async function loadOpenRouterCatalog(
   opts: { force?: boolean } = {},
 ): Promise<{ models: ModelInfo[]; fetchedAt: number; stale: boolean; error?: string }> {
   const cached = await storage.getCache<ModelInfo[]>(CATALOG_CACHE_KEY)
@@ -131,6 +132,29 @@ export async function loadCatalog(
     const error = e instanceof Error ? e.message : String(e)
     if (cached) return { models: cached.value, fetchedAt: cached.at, stale: age > MAX_AGE, error }
     return { models: [], fetchedAt: 0, stale: true, error }
+  }
+}
+
+export async function loadCatalog(opts: { force?: boolean } = {}): Promise<{ models: ModelInfo[]; fetchedAt: number; stale: boolean; error?: string }> {
+  const { nanoKey } = await storage.getSettings()
+  if (!nanoKey) return loadOpenRouterCatalog(opts)
+  const nanoCacheKey = 'catalog.nanogpt.v1'
+  const loadNano = async () => {
+    const cached = await storage.getCache<ModelInfo[]>(nanoCacheKey)
+    if (cached && Date.now() - cached.at <= MAX_AGE && !opts.force) return { models: cached.value, fetchedAt: cached.at, stale: false }
+    try {
+      const models = (await fetchNanoModels(nanoKey)).map(toModelInfo)
+      await storage.setCache(nanoCacheKey, models)
+      return { models, fetchedAt: Date.now(), stale: false }
+    } catch (e) {
+      return { models: cached?.value ?? [], fetchedAt: cached?.at ?? 0, stale: true, error: e instanceof Error ? e.message : 'NanoGPT catalog unavailable.' }
+    }
+  }
+  const [router, nano] = await Promise.all([loadOpenRouterCatalog(opts), loadNano()])
+  return {
+    models: [...router.models, ...nano.models], fetchedAt: Math.min(router.fetchedAt, nano.fetchedAt),
+    stale: router.stale || nano.stale,
+    ...((router.error || nano.error) ? { error: [router.error, nano.error].filter(Boolean).join(' ') } : {}),
   }
 }
 
@@ -175,8 +199,8 @@ export function refreshCatalog(opts: { force?: boolean } = {}): Promise<void> {
     const cached = await storage.getCache<ModelInfo[]>(CATALOG_CACHE_KEY)
     const fresh = cached !== undefined && Date.now() - cached.at <= MAX_AGE
     if (cached && current.models.length === 0) publish({ models: cached.value, stale: !fresh })
-    if (fresh && !opts.force) return
-    const r = await loadCatalog({ force: true })
+    if (fresh && !opts.force && !(await storage.getSettings()).nanoKey) return
+    const r = await loadCatalog(opts)
     // On failure loadCatalog falls back to the saved list; keep what we show if it has none.
     publish({ models: r.models.length > 0 ? r.models : current.models, stale: r.stale, error: r.error })
   }

@@ -15,7 +15,7 @@ beforeEach(async () => {
 })
 
 async function seed() {
-  await storage.setSettings({ key: 'sk-or-secret-123', streaming: false })
+  await storage.setSettings({ key: 'sk-or-secret-123', nanoKey: 'nano-secret-123', streaming: false })
   const chat = await storage.createConversation({ title: 'Hello' })
   await storage.savePrompt({ name: 'P', parentId: null, text: 'be brief' })
   await storage.setCache('models', { big: true })
@@ -32,10 +32,11 @@ describe('backup', () => {
     const file = await exportBackup()
     const text = await file.text()
     expect(text).not.toContain('sk-or-secret-123')
+    expect(text).not.toContain('nano-secret-123')
     expect(text).not.toContain('"models"') // cache is skipped
 
     await Promise.all(db.tables.map((t) => t.clear()))
-    await storage.setSettings({ key: 'sk-or-other' })
+    await storage.setSettings({ key: 'sk-or-other', nanoKey: 'nano-other' })
     await importBackup(file, 'replace')
 
     expect(await db.conversations.toArray()).toEqual(before.conversations)
@@ -44,6 +45,7 @@ describe('backup', () => {
     const s = await storage.getSettings()
     expect(s.streaming).toBe(false)
     expect(s.key).toBe('sk-or-other')
+    expect(s.nanoKey).toBe('nano-other')
     expect(await storage.getCache('models')).toBeUndefined()
   })
 

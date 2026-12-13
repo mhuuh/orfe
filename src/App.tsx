@@ -63,7 +63,7 @@ export function App() {
 
   // Open the requested chat; otherwise the most recent; otherwise create one.
   useEffect(() => {
-    if (!convs || !settings?.key) return
+    if (!convs || (!settings?.key && !settings?.nanoKey)) return
     if (pendingId.current) {
       if (!convs.some((c) => c.id === pendingId.current)) return
       pendingId.current = null
@@ -83,7 +83,7 @@ export function App() {
           creating.current = false
         })
     }
-  }, [convs, id, settings?.key, go])
+  }, [convs, id, settings?.key, settings?.nanoKey, go])
 
   const newChat = async () => {
     const c = await storage.createConversation()
@@ -93,7 +93,7 @@ export function App() {
   }
 
   if (!settings) return null
-  if (!settings.key) {
+  if (!settings.key && !settings.nanoKey) {
     return (
       <ToastProvider>
         <DbOutdatedToast />

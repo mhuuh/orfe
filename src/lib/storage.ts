@@ -1,6 +1,7 @@
 import { raisesLimit } from './context'
 import { db } from './db'
 import { hashText } from './hash'
+import { isNanoModel } from './providers'
 import type { Conversation, ContextSetting, Message, Prompt, Role, Settings, Usage, Version } from './types'
 
 export { db }
@@ -30,6 +31,7 @@ export const addUsage = (a: Usage, b: Usage, sign: 1 | -1 = 1): Usage => ({
 
 export const DEFAULT_SETTINGS: Settings = {
   key: null,
+  nanoKey: null,
   streaming: true,
   themeMode: 'system',
   defaultModel: 'anthropic/claude-sonnet-5.5',
@@ -148,7 +150,7 @@ export const storage: Storage = {
       lastRequest: null,
       tokenRatio: 1,
       abilities: null,
-      plain: false,
+      plain: isNanoModel(init.nextModel ?? settings.defaultModel),
       notesIndex: null,
       summaryBlock: null,
       summaryModel: null,

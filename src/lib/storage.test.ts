@@ -102,6 +102,7 @@ describe('storage', () => {
   it('settings have defaults: tidying true, summary and tidy models, zero vault usage', async () => {
     expect(await storage.getSettings()).toEqual({
       key: null,
+      nanoKey: null,
       streaming: true,
       themeMode: 'system',
       context: { mode: 'tokens', limit: 32000, trimTo: 0.7 },

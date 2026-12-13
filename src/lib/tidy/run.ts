@@ -5,6 +5,7 @@ import { holdsEveryLine } from '../notes/lines'
 import { MAX_BODY, normalisePath, safeCut, shelfOf, shownPath } from '../notes/rules'
 import { notes, refOf, type Result, type RevertReport, type Writer } from '../notes/store'
 import { completeOnce, type SmallReply } from '../smallModel'
+import { keyForModel } from '../providers'
 import { addUsage, newId, storage } from '../storage'
 import type { Note, Proposal, Settings } from '../types'
 import { lintNotes, selectForRun, type Finding } from './lint'
@@ -379,7 +380,8 @@ export async function maybeTidy(now: number): Promise<void> {
   running = true
   try {
     const settings = await storage.getSettings()
-    if (!settings.tidying || !settings.key || !isIdle()) return
+    const key = keyForModel(settings, settings.tidyModel)
+    if (!settings.tidying || !key || !isIdle()) return
     const all = await notes.all()
     const findings = lintNotes(all)
     // This runs on every idle moment, or a finding that goes away and comes back within a day
@@ -388,7 +390,7 @@ export async function maybeTidy(now: number): Promise<void> {
     const fresh = findings.filter((f) => !handled.has(print(f)))
     // No action can shrink a note, so an oversize note alone is no reason to pay for a run.
     if (!fresh.some((f) => f.kind !== 'oversize') || !due(settings, now)) return
-    await run(now, settings.key, settings.tidyModel, all, fresh, handled)
+    await run(now, key, settings.tidyModel, all, fresh, handled)
   } catch (e) {
     console.error('tidy failed', e)
     await record(now, `Failed: ${e instanceof Error ? e.message : String(e)}`).catch(() => {})

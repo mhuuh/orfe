@@ -10,7 +10,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:", // Vite inlines the smallest font subsets
-  "connect-src 'self' https://openrouter.ai",
+  "connect-src 'self' https://openrouter.ai https://api.nano-gpt.com",
   "manifest-src 'self'",
   "worker-src 'self'",
   "base-uri 'none'",

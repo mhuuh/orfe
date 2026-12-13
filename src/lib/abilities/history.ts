@@ -1,4 +1,5 @@
 import { summaryModelOf } from '../compact/plan'
+import { isNanoModel, keyForModel } from '../providers'
 import { windowOf } from '../context'
 import { textOf } from '../messageText'
 import { echo, safeCut } from '../notes/rules'
@@ -197,6 +198,9 @@ const addToChat = (ctx: AbilityCtx, usage: Usage): Promise<boolean> =>
 async function digested(question: string, ranked: Message[], view: View, query: string, ctx: AbilityCtx): Promise<string> {
   const [chat, settings] = await Promise.all([storage.getConversation(ctx.conversationId), storage.getSettings()])
   const model = chat ? summaryModelOf(chat, settings) : settings.summaryModel
+  if (isNanoModel(ctx.model) && !isNanoModel(model)) return plainHits(ranked, view, query, 'Choose a NanoGPT summary model to use digests here. ')
+  const key = isNanoModel(ctx.model) === isNanoModel(model) ? ctx.key : keyForModel(settings, model)
+  if (!key) return plainHits(ranked, view, query, 'No key set for the digest model. ')
   const pool = ranked.slice(0, DIGEST_POOL)
   const hits = spread(pool, DIGEST_HITS)
   const total = ranked.length > DIGEST_POOL ? `more than ${DIGEST_POOL}` : `${pool.length}`
@@ -208,7 +212,7 @@ async function digested(question: string, ranked: Message[], view: View, query: 
     system: DIGEST_SYSTEM,
     prompt,
     maxTokens: DIGEST_TOKENS,
-    key: ctx.key,
+    key,
     signal: ctx.signal,
   })
   if (reply.usage) await addToChat(ctx, reply.usage)

@@ -19,6 +19,7 @@ import { nextTrimOrder, viewWindow } from '../context'
 import { hashText } from '../hash'
 import { safeCut } from '../notes/rules'
 import { completeOnce } from '../smallModel'
+import { isNanoModel, keyForModel } from '../providers'
 import { addUsage, newId, storage } from '../storage'
 import { windowInput } from '../system'
 import type { ContextSetting, Conversation, Message, Summary } from '../types'
@@ -352,16 +353,24 @@ async function runNow(id: string, signal: AbortSignal): Promise<{ c: Conversatio
   if (!c) return null
   const settings = await storage.getSettings()
   const prompt = c.systemPromptRef ? ((await storage.getPrompt(c.systemPromptRef)) ?? null) : null
-  if (!wantsBlock(c, prompt) || settings.key === null) return null
+  if (!wantsBlock(c, prompt)) return null
   const setting = c.context ?? settings.context
   const model = summaryModelOf(c, settings)
-  return { c, setting, run: { id, key: settings.key, model, info: listed(model), limitTokens: setting.mode === 'tokens' ? setting.limit : null, signal } }
+  // A NanoGPT chat must not send its text to the default OpenRouter summary model.
+  if (isNanoModel(c.nextModel) && !isNanoModel(model)) {
+    setState(id, { problem: 'Choose a NanoGPT summary model for this NanoGPT chat.' })
+    return null
+  }
+  const key = keyForModel(settings, model)
+  if (!key) { setState(id, { problem: 'No key set for the summary model.' }); return null }
+  return { c, setting, run: { id, key, model, info: listed(model), limitTokens: setting.mode === 'tokens' ? setting.limit : null, signal } }
 }
 
 async function work(id: string, all: boolean, signal: AbortSignal, busy: () => boolean): Promise<void> {
   const first = await runNow(id, signal)
   if (!first) {
-    if (all && (await storage.getSettings()).key === null) setState(id, { problem: 'No OpenRouter key set.' })
+    const settings = await storage.getSettings()
+    if (all && !settings.key && !settings.nanoKey) setState(id, { problem: 'No OpenRouter key set.' })
     return
   }
   const from = await floorOf(first.c)

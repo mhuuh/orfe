@@ -244,6 +244,8 @@ export interface Summary {
 
 export interface Settings {
   key: string | null
+  /** NanoGPT credential; local only, excluded from backups. */
+  nanoKey: string | null
   streaming: boolean
   themeMode: 'system' | 'light' | 'dark'
   defaultModel: string

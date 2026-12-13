@@ -1,6 +1,6 @@
 # ORFE
 
-An OpenRouter chat PWA that runs on Mikael's Android phone. Live at https://mhuuh.github.io/orfe/ (public repo `mhuuh/orfe`; every push to `main` deploys via `.github/workflows/deploy.yml`).
+A chat PWA for OpenRouter and NanoGPT that runs on Mikael's Android phone. Live at https://mhuuh.github.io/orfe/ (public repo `mhuuh/orfe`; every push to `main` deploys via `.github/workflows/deploy.yml`).
 
 - Design docs (the authority): `docs/superpowers/specs/2026-10-22-orfe-design.md`, and `2026-11-01-orfe-vault-design.md` for the vault. Plans: `docs/superpowers/plans/` (Plans 1 and 3 are done; the roadmap for the rest is at the top of the Plan 1 file). Open follow-ups: `plan-1-followups.md`, `plan-3-followups.md` and `vault-followups.md` in the same folder.
 - OpenRouter API facts: `docs/research/openrouter-api-2026-10.md`.
@@ -20,7 +20,7 @@ An OpenRouter chat PWA that runs on Mikael's Android phone. Live at https://mhuu
 - `src/lib/tidy/`: `lint.ts` (the free check), `run.ts` (`maybeTidy`, the daily run; only moves, tags and descriptions apply at once, and no path here writes a body). Merges and deletes wait as `Proposal`s. `notes.applyProposal` is what changes text: it re-reads every note and runs the line check again in one transaction. `Proposal` has no versions, so that is the only guard. A dismissed proposal stays in the table as a mark.
 - `src/bench/` is the `?bench` page: `main.tsx` imports it only for that query string, on its own `orfe-bench` database. The service worker precache leaves it out (`globIgnores` in `vite.config.ts`).
 - `src/ui/` is React components. Writes to a Message or a Note always re-read inside a `db.transaction('rw', …)`; never write back a live-query copy. `ReviewSheet.tsx` is the To review list, `TidyToast.tsx` the "Tidied 3 notes" line.
-- No backend. The key lives in IndexedDB and is only sent to openrouter.ai.
+- No backend. Keys live in IndexedDB and are excluded from backups. OpenRouter keys go only to openrouter.ai; NanoGPT keys go only to api.nano-gpt.com. NanoGPT model IDs have a local `nanogpt:` prefix, stripped only at its API boundary. See `docs/research/nanogpt-integration-2026-12.md` for privacy behavior and limitations.
 
 ## Gotchas
 - E: is exFAT. TypeScript language servers and dev servers can ghost-lock folders (a git checkout or merge then fails with "cannot stat … Permission denied"). Stop every dev server before a branch switch. If one still fails, stop the tsserver/node process holding it and retry. Stopping a background task can leave its node child alive, so check the process list.

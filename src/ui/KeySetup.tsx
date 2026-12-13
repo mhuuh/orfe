@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { storage } from '../lib/storage'
 import { fetchKeyInfo } from '../lib/openrouter'
 import { errorText } from '../lib/send'
+import { checkNanoKey } from '../lib/nanogpt'
+import { refreshCatalog } from '../lib/catalog'
+import { nanoModelId, type Gateway } from '../lib/providers'
 import css from './KeySetup.module.css'
 
 /** Validates a key against OpenRouter. Returns a readable error, or null when valid. */
@@ -17,7 +20,8 @@ export async function checkKey(key: string): Promise<string | null> {
   }
 }
 
-export function KeySetup({ onSaved, inline = false }: { onSaved?: () => void; inline?: boolean }) {
+export function KeySetup({ onSaved, inline = false, gateway = 'openrouter' }: { onSaved?: () => void; inline?: boolean; gateway?: Gateway }) {
+  const [service, setService] = useState<Gateway>(gateway)
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -27,13 +31,20 @@ export function KeySetup({ onSaved, inline = false }: { onSaved?: () => void; in
     if (!key) return
     setBusy(true)
     setError(null)
-    const err = await checkKey(key)
+    let err: string | null = null
+    if (service === 'nanogpt') {
+      try { await checkNanoKey(key) } catch (e) { err = e instanceof Error ? e.message : 'Could not reach NanoGPT.' }
+    } else err = await checkKey(key)
     if (err) {
       setError(err)
       setBusy(false)
       return
     }
-    await storage.setSettings({ key })
+    const settings = await storage.getSettings()
+    await storage.setSettings(service === 'nanogpt'
+      ? { nanoKey: key, ...(!settings.key && !inline ? { defaultModel: nanoModelId('z-ai/glm-5.3') } : {}) }
+      : { key })
+    void refreshCatalog({ force: true })
     setBusy(false)
     setValue('')
     onSaved?.()
@@ -48,15 +59,16 @@ export function KeySetup({ onSaved, inline = false }: { onSaved?: () => void; in
       }}
     >
       {!inline && <h1 className={css.brand}>ORFE</h1>}
-      <p className={css.lead}>Paste your OpenRouter key. It stays on this phone.</p>
+      {!inline && <label>Service <select className={css.input} aria-label="Service" value={service} onChange={(e) => { setService(e.target.value as Gateway); setError(null); setValue('') }}><option value="openrouter">OpenRouter</option><option value="nanogpt">NanoGPT</option></select></label>}
+      <p className={css.lead}>Paste your {service === 'nanogpt' ? 'NanoGPT' : 'OpenRouter'} key. It stays on this phone.</p>
       <input
         className={css.input}
         type="password"
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}
-        placeholder="sk-or-v1-..."
-        aria-label="OpenRouter key"
+        placeholder={service === 'nanogpt' ? 'NanoGPT API key' : 'sk-or-v1-...'}
+        aria-label={service === 'nanogpt' ? 'NanoGPT key' : 'OpenRouter key'}
         value={value}
         onChange={(e) => setValue(e.target.value)}
       />
@@ -68,7 +80,7 @@ export function KeySetup({ onSaved, inline = false }: { onSaved?: () => void; in
       <button className={css.save} type="submit" disabled={busy || !value.trim()}>
         {busy ? 'Checking...' : 'Save'}
       </button>
-      <p className={css.tip}>Tip: give this key a credit limit on openrouter.ai/settings/keys.</p>
+      <p className={css.tip}>{service === 'nanogpt' ? 'Text requests require ZDR and Tinfoil redaction. NanoGPT chats start in Plain mode. Give the key a spending limit on nano-gpt.com/api.' : 'Tip: give this key a credit limit on openrouter.ai/settings/keys.'}</p>
     </form>
   )
 }

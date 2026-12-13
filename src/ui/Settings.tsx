@@ -5,6 +5,7 @@ import { fetchKeyInfo } from '../lib/openrouter'
 import { chooseDefaultSummaryModel, summaryProblem } from '../lib/abilities/compaction'
 import { exportBackup, importBackup, requestPersist, shareBackup } from '../lib/backup'
 import { stopTidy } from '../lib/tidy/run'
+import { refreshCatalog } from '../lib/catalog'
 import type { Settings as SettingsT } from '../lib/types'
 import { Sheet } from './Sheet'
 import { KeySetup } from './KeySetup'
@@ -26,6 +27,8 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
   const [info, setInfo] = useState<KeyInfo | null>(null)
   const [infoError, setInfoError] = useState(false)
   const [changing, setChanging] = useState(false)
+  const [changingNano, setChangingNano] = useState(false)
+  const [confirmRemoveNano, setConfirmRemoveNano] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [picking, setPicking] = useState<keyof typeof MODEL_TITLES | null>(null)
   const { models } = useCatalog()
@@ -77,6 +80,8 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
   useEffect(() => {
     if (!open) {
       setChanging(false)
+      setChangingNano(false)
+      setConfirmRemoveNano(false)
       setConfirmRemove(false)
       setPicking(null)
       setConfirmReplace(false)
@@ -130,6 +135,25 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
             )}
           </section>
   
+          <section className={css.group}>
+            <h3 className={css.label}>NanoGPT key</h3>
+            {changingNano ? <KeySetup inline gateway="nanogpt" onSaved={() => setChangingNano(false)} /> : <>
+              <div className={css.row}>
+                <span className={css.mono}>{settings.nanoKey ? mask(settings.nanoKey) : 'not set'}</span>
+                <span className={css.btns}>
+                  <button className={css.pill} onClick={() => setChangingNano(true)}>{settings.nanoKey ? 'Change' : 'Add NanoGPT key'}</button>
+                  {settings.nanoKey && <button className={css.pill} onClick={() => {
+                    if (!confirmRemoveNano) return setConfirmRemoveNano(true)
+                    void storage.setSettings({ nanoKey: null }).then(() => refreshCatalog({ force: true }))
+                    setConfirmRemoveNano(false)
+                  }}>{confirmRemoveNano ? 'Tap to confirm' : 'Remove'}</button>}
+                </span>
+              </div>
+              <p className={css.meta}>Choose a model marked NanoGPT to use this key. Text requests require ZDR and Tinfoil redaction. NanoGPT chats start in Plain mode, with no vault or automatic summaries.</p>
+              <p className={css.meta}>Keys stay on this device and are excluded from backups. Manage spending limits at nano-gpt.com/api. Redaction has an additional charge.</p>
+            </>}
+          </section>
+
           <section className={css.group}>
             <div className={css.row}>
               <span id="stream-label">Stream replies</span>
