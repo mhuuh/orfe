@@ -20,8 +20,12 @@ const version = (content: ContentPart[]): Version => ({ id: newId(), content, st
 const text = (t: string): Version => version([{ type: 'text', text: t }])
 
 /** A message and its index row. */
-async function say(t: string, role: 'user' | 'assistant' = 'user'): Promise<Message> {
+async function say(t: string, role: 'user' | 'assistant' = 'user', createdAt?: number): Promise<Message> {
   const m = await storage.appendMessage(chat, role, text(t))
+  if (createdAt !== undefined) {
+    m.createdAt = createdAt
+    await db.messages.update(m.id, { createdAt })
+  }
   await searchIndex.index(m.id)
   return m
 }
@@ -464,7 +468,9 @@ describe('digest', () => {
   /** `count` messages that hold one word, and the window after them. */
   async function many(count: number): Promise<{ all: Message[]; start: Message }> {
     const all: Message[] = []
-    for (let i = 0; i < count; i++) all.push(await say(`Mira step ${i}`))
+    // Ranking uses timestamps. Fast runners can append several messages in one millisecond;
+    // give this chronological fixture distinct times instead of relying on wall-clock speed.
+    for (let i = 0; i < count; i++) all.push(await say(`Mira step ${i}`, 'user', i + 1))
     return { all, start: await say('window') }
   }
   const ordersOf = (out: string): number[] => [...out.matchAll(/^> #\S+ order (\d+) /gm)].map((m) => Number(m[1]))
