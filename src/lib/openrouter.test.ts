@@ -45,6 +45,8 @@ describe('NanoGPT transport', () => {
     expect(body.store).toBe(false)
     expect(body).not.toHaveProperty('session_id')
     expect(init.headers).toMatchObject({ redaction: 'tinfoil', Authorization: 'Bearer sk-test' })
+    // Verified against NanoGPT's live OPTIONS response: other custom headers block browser calls.
+    expect(Object.keys(init.headers ?? {}).map((h) => h.toLowerCase()).sort()).toEqual(['authorization', 'content-type', 'redaction'])
     expect(init.headers).not.toHaveProperty('HTTP-Referer')
     expect(init.redirect).toBe('error')
     expect(init.credentials).toBe('omit')

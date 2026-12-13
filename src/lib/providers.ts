@@ -15,6 +15,8 @@ export const keyForModel = (s: Pick<Settings, 'key' | 'nanoKey'>, id: string): s
 export function nanoHeaders(key?: string | null, completion = false): Record<string, string> {
   return {
     ...(key ? { Authorization: `Bearer ${key}` } : {}),
-    ...(completion ? { 'Content-Type': 'application/json', redaction: 'tinfoil', 'x-nanogpt-api-key-masking': 'on' } : {}),
+    // The live browser CORS policy allows Authorization, Content-Type and redaction only.
+    // Credential masking follows the account setting; its override header is not CORS-allowed.
+    ...(completion ? { 'Content-Type': 'application/json', redaction: 'tinfoil' } : {}),
   }
 }
