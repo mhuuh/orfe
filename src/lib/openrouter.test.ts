@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchKeyInfo, fetchModels, mergeReasoning, streamChat, type ChatRequest, type StreamEvent } from './openrouter'
+import { fetchKeyInfo, fetchModels, mergeReasoning, REDACTION_DOWN, streamChat, type ChatRequest, type StreamEvent } from './openrouter'
 
 const enc = new TextEncoder()
 
@@ -32,7 +32,7 @@ async function run(r: ChatRequest = req): Promise<StreamEvent[]> {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('NanoGPT transport', () => {
-  it('requires private routing and redaction, omits stable chat IDs, and never falls back to OpenRouter', async () => {
+  it('requires private routing, opts out of redaction by default, omits stable chat IDs, and never falls back to OpenRouter', async () => {
     const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }] }))
     vi.stubGlobal('fetch', fetch)
     const out = await run({ ...req, model: 'nanogpt:vendor/model', stream: false, provider: { zdr: false } })
@@ -44,13 +44,45 @@ describe('NanoGPT transport', () => {
     expect(body.provider).toEqual({ zdr: true })
     expect(body.store).toBe(false)
     expect(body).not.toHaveProperty('session_id')
-    expect(init.headers).toMatchObject({ redaction: 'tinfoil', Authorization: 'Bearer sk-test' })
+    // `off`, not a missing header: an account or key default could otherwise turn it back on.
+    expect(init.headers).toMatchObject({ redaction: 'off', Authorization: 'Bearer sk-test' })
     // Verified against NanoGPT's live OPTIONS response: other custom headers block browser calls.
     expect(Object.keys(init.headers ?? {}).map((h) => h.toLowerCase()).sort()).toEqual(['authorization', 'content-type', 'redaction'])
     expect(init.headers).not.toHaveProperty('HTTP-Referer')
     expect(init.redirect).toBe('error')
     expect(init.credentials).toBe('omit')
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for Tinfoil redaction only when the switch is on', async () => {
+    const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: 'hi' }, finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', fetch)
+    await run({ ...req, model: 'nanogpt:vendor/model', stream: false, redaction: true })
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(init.headers).toMatchObject({ redaction: 'tinfoil' })
+  })
+
+  it('never sends the redaction header to OpenRouter', async () => {
+    const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: 'hi' }, finish_reason: 'stop' }] }))
+    vi.stubGlobal('fetch', fetch)
+    await run({ ...req, stream: false, redaction: true })
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(Object.keys(init.headers ?? {}).map((h) => h.toLowerCase())).not.toContain('redaction')
+  })
+
+  it.each([
+    ['nested code', { error: { code: 'pii_redaction_unavailable', message: 'PII redaction unavailable' } }],
+    ['top-level code', { error: 'pii_redaction_unavailable', message: 'PII redaction unavailable' }],
+  ])('says what to do when the redaction detector is down (%s)', async (_, body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(body, { status: 503 })))
+    const out = await run({ ...req, model: 'nanogpt:vendor/model', redaction: true })
+    expect(out).toEqual([{ type: 'error', code: 503, message: REDACTION_DOWN }])
+  })
+
+  it('keeps the plain reason for other failed NanoGPT requests', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { code: 'model_not_found', message: 'No such model' } }, { status: 404 })))
+    const out = await run({ ...req, model: 'nanogpt:vendor/model' })
+    expect(out).toEqual([{ type: 'error', code: 404, message: 'No such model' }])
   })
 })
 

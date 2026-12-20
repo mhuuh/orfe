@@ -246,6 +246,8 @@ export interface Settings {
   key: string | null
   /** NanoGPT credential; local only, excluded from backups. */
   nanoKey: string | null
+  /** NanoGPT: mask personal details (Tinfoil) before the model sees them. Costs extra; fails when the detector is down. */
+  nanoRedaction: boolean
   streaming: boolean
   themeMode: 'system' | 'light' | 'dark'
   defaultModel: string

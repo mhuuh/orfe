@@ -5,6 +5,9 @@ import type { Usage } from './types'
 import { isNanoModel, NANO_API, nanoHeaders, wireModelId } from './providers'
 
 export const API = 'https://openrouter.ai/api/v1'
+/** NanoGPT's detector is down, so it refused rather than send the text unmasked. */
+export const REDACTION_DOWN = "NanoGPT's redaction service isn't answering. Turn off masking personal info in Settings, or try again later."
+
 /** Longest error text the app shows. */
 const ERROR_CHARS = 300
 
@@ -34,6 +37,8 @@ export interface ChatRequest {
   toolChoice?: 'auto'
   /** The longest reply, thinking included. Sent as `max_tokens`. */
   maxTokens?: number
+  /** NanoGPT only: mask personal details before the model sees them. Off unless true. */
+  redaction?: boolean
 }
 
 export type StreamEvent =
@@ -138,6 +143,7 @@ function innerMessage(raw: unknown): string | undefined {
  * `metadata`. The result is one line, and the app shows it as text, never as HTML.
  */
 function errorMessage(e: WireError): string | undefined {
+  if (e.code === 'pii_redaction_unavailable') return REDACTION_DOWN
   // The wire can send any type here, and the app stores this text and shows it as a React child.
   const message = typeof e.message === 'string' ? e.message : undefined
   const inner = innerMessage(e.metadata?.raw)?.trim()
@@ -264,7 +270,7 @@ export async function* streamChat(req: ChatRequest, key: string, signal: AbortSi
   try {
     res = await fetch(`${nano ? NANO_API : API}/chat/completions`, {
       method: 'POST',
-      headers: nano ? nanoHeaders(key, true) : headers(key, true),
+      headers: nano ? nanoHeaders(key, true, req.redaction === true) : headers(key, true),
       ...(nano ? { referrerPolicy: 'no-referrer' as const, credentials: 'omit' as const, redirect: 'error' as const } : {}),
       body: JSON.stringify(body),
       signal,
@@ -278,8 +284,13 @@ export async function* streamChat(req: ChatRequest, key: string, signal: AbortSi
   if (!res.ok) {
     let message = `HTTP ${res.status}`
     try {
-      const j = (await res.json()) as { error?: WireError }
-      if (j.error) message = errorMessage(j.error) || message
+      const raw = await res.text()
+      // NanoGPT's error shape isn't pinned down, so its code is matched anywhere in the body.
+      if (nano && raw.includes('pii_redaction_unavailable')) message = REDACTION_DOWN
+      else {
+        const j = JSON.parse(raw) as { error?: WireError }
+        if (j.error) message = errorMessage(j.error) || message
+      }
     } catch {
       // keep the generic message
     }

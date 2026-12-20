@@ -11,12 +11,16 @@ export const wireModelId = (id: string): string => isNanoModel(id) ? id.slice(NA
 export const keyForModel = (s: Pick<Settings, 'key' | 'nanoKey'>, id: string): string | null =>
   isNanoModel(id) ? s.nanoKey ?? null : s.key
 
-/** Catalog and key checks carry no message content. Completion requests add redaction. */
-export function nanoHeaders(key?: string | null, completion = false): Record<string, string> {
+/**
+ * Catalog and key checks carry no message content. Completion requests always say whether to
+ * redact: a true value turns it on whatever the account says, and `off` opts out of an account or
+ * key default. With it on, NanoGPT refuses the request (503) when its detector is down.
+ */
+export function nanoHeaders(key?: string | null, completion = false, redact = false): Record<string, string> {
   return {
     ...(key ? { Authorization: `Bearer ${key}` } : {}),
     // The live browser CORS policy allows Authorization, Content-Type and redaction only.
     // Credential masking follows the account setting; its override header is not CORS-allowed.
-    ...(completion ? { 'Content-Type': 'application/json', redaction: 'tinfoil' } : {}),
+    ...(completion ? { 'Content-Type': 'application/json', redaction: redact ? 'tinfoil' : 'off' } : {}),
   }
 }

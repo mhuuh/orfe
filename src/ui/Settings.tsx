@@ -149,8 +149,21 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
                   }}>{confirmRemoveNano ? 'Tap to confirm' : 'Remove'}</button>}
                 </span>
               </div>
-              <p className={css.meta}>Choose a model marked NanoGPT to use this key. Text requests require ZDR and Tinfoil redaction. NanoGPT chats start in Plain mode, with no vault or automatic summaries.</p>
-              <p className={css.meta}>Keys stay on this device and are excluded from backups. Manage spending limits at nano-gpt.com/api. Redaction has an additional charge.</p>
+              <p className={css.meta}>Choose a model marked NanoGPT to use this key. Text requests require ZDR. NanoGPT chats start in Plain mode, with no vault or automatic summaries.</p>
+              <div className={css.row}>
+                <span id="nano-redaction-label">Mask personal info</span>
+                <button
+                  className={css.switch}
+                  role="switch"
+                  aria-checked={settings.nanoRedaction}
+                  aria-labelledby="nano-redaction-label"
+                  onClick={() => void storage.setSettings({ nanoRedaction: !settings.nanoRedaction })}
+                >
+                  <span className={css.knob} />
+                </button>
+              </div>
+              <p className={css.meta}>Tinfoil hides names, addresses and similar details before the model sees them. It costs extra, and replies fail while NanoGPT's detector is down. Off overrides the setting on nano-gpt.com.</p>
+              <p className={css.meta}>Keys stay on this device and are excluded from backups. Manage spending limits at nano-gpt.com/api.</p>
             </>}
           </section>
 

@@ -1,5 +1,6 @@
 import { streamChat } from './openrouter'
-import { zeroUsage } from './storage'
+import { isNanoModel } from './providers'
+import { storage, zeroUsage } from './storage'
 import type { Usage } from './types'
 
 export interface SmallRequest {
@@ -32,8 +33,10 @@ export async function completeOnce(req: SmallRequest): Promise<SmallReply> {
   let reason: string | undefined
   let usage: Usage | undefined
   try {
+    // Summaries, digests and tidying follow the same masking choice as replies.
+    const redaction = isNanoModel(req.model) && (await storage.getSettings()).nanoRedaction
     const events = streamChat(
-      { model: req.model, messages, sessionId: crypto.randomUUID(), stream: false, maxTokens: req.maxTokens },
+      { model: req.model, messages, sessionId: crypto.randomUUID(), stream: false, maxTokens: req.maxTokens, redaction },
       req.key,
       req.signal,
     )

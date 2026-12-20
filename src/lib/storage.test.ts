@@ -103,6 +103,7 @@ describe('storage', () => {
     expect(await storage.getSettings()).toEqual({
       key: null,
       nanoKey: null,
+      nanoRedaction: false,
       streaming: true,
       themeMode: 'system',
       context: { mode: 'tokens', limit: 32000, trimTo: 0.7 },

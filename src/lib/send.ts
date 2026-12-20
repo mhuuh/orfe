@@ -787,6 +787,7 @@ async function startReply(
       conversation,
       stream: settings.streaming,
       key: keyForModel(settings, model.id),
+      redaction: settings.nanoRedaction,
       messageId,
       version,
       history,
@@ -871,6 +872,8 @@ interface RunArgs {
   conversation: Conversation
   stream: boolean
   key: string | null
+  /** NanoGPT only: the masking switch in Settings. */
+  redaction: boolean
   messageId: string
   version: Version
   /** The stored messages that `base` is built from. */
@@ -1091,6 +1094,7 @@ async function run(a: RunArgs): Promise<void> {
           messages: outgoing,
           sessionId: conversation.sessionId,
           stream: a.stream,
+          redaction: a.redaction,
           ...(a.effort !== undefined ? { reasoning: { effort: a.effort } } : {}),
           ...(a.cacheControl !== undefined ? { cacheControl: a.cacheControl } : {}),
           ...(a.tools ? { tools: a.tools.tools, toolChoice: 'auto' as const } : {}),

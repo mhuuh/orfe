@@ -32,6 +32,7 @@ export const addUsage = (a: Usage, b: Usage, sign: 1 | -1 = 1): Usage => ({
 export const DEFAULT_SETTINGS: Settings = {
   key: null,
   nanoKey: null,
+  nanoRedaction: false,
   streaming: true,
   themeMode: 'system',
   defaultModel: 'anthropic/claude-sonnet-5.5',

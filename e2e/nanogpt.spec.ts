@@ -50,7 +50,7 @@ test('NanoGPT-only onboarding keeps chat traffic, credentials and background wor
   await expect(page.getByText('NanoGPT test reply', { exact: true })).toBeVisible()
   expect(chats).toHaveLength(1)
   expect(chats[0].headers.authorization).toBe('Bearer nano-test-only')
-  expect(chats[0].headers.redaction).toBe('tinfoil')
+  expect(chats[0].headers.redaction).toBe('off')
   expect(chats[0].headers['x-nanogpt-api-key-masking']).toBeUndefined()
   expect(chats[0].headers.referer).toBeUndefined()
   expect(chats[0].body.model).toBe('z-ai/glm-5.3')

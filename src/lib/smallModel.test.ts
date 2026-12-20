@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { completeOnce } from './smallModel'
+import { storage } from './storage'
 
 const req = { model: 's/small', system: 'Be brief.', prompt: 'Say hi.', maxTokens: 300, key: 'secret', signal: new AbortController().signal }
 
@@ -33,6 +34,21 @@ describe('completeOnce', () => {
     expect(body).toHaveProperty('max_tokens', 300)
     expect(body).not.toHaveProperty('tools')
     expect(init.body).not.toContain('secret')
+  })
+
+  it('follows the NanoGPT masking switch in Settings', async () => {
+    const f = vi.fn(async () => json(answer('hi')))
+    vi.stubGlobal('fetch', f)
+    const header = async () => {
+      await completeOnce({ ...req, model: 'nanogpt:s/small' })
+      const [, init] = f.mock.calls.at(-1) as unknown as [string, RequestInit]
+      return new Headers(init.headers).get('redaction')
+    }
+    await storage.setSettings({ nanoRedaction: false })
+    expect(await header()).toBe('off')
+    await storage.setSettings({ nanoRedaction: true })
+    expect(await header()).toBe('tinfoil')
+    await storage.setSettings({ nanoRedaction: false })
   })
 
   it('completeOnce reports an error instead of throwing', async () => {

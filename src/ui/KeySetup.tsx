@@ -80,7 +80,7 @@ export function KeySetup({ onSaved, inline = false, gateway = 'openrouter' }: { 
       <button className={css.save} type="submit" disabled={busy || !value.trim()}>
         {busy ? 'Checking...' : 'Save'}
       </button>
-      <p className={css.tip}>{service === 'nanogpt' ? 'Text requests require ZDR and Tinfoil redaction. NanoGPT chats start in Plain mode. Give the key a spending limit on nano-gpt.com/api.' : 'Tip: give this key a credit limit on openrouter.ai/settings/keys.'}</p>
+      <p className={css.tip}>{service === 'nanogpt' ? 'Text requests require ZDR. Masking personal info is in Settings. NanoGPT chats start in Plain mode. Give the key a spending limit on nano-gpt.com/api.' : 'Tip: give this key a credit limit on openrouter.ai/settings/keys.'}</p>
     </form>
   )
 }
